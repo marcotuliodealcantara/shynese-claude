@@ -1,13 +1,16 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
-import { Badge } from '@/components/ui/badge';
 import { Input } from '@/components/ui/input';
-import { ArrowLeft, Plus, Pencil, Trash2, Search, Loader2 } from 'lucide-react';
+import { ArrowLeft, Plus, Search, Loader2 } from 'lucide-react';
 import { Link, useSearchParams } from 'react-router-dom';
 import CharacterForm from '@/components/CharacterForm';
+import CharacterCard from '@/components/CharacterCard';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { storage, Character, type CharacterInput } from '@/lib/storage';
+
+// Cards rendered per batch; more are added as the user scrolls to the end of the list.
+const PAGE_SIZE = 60;
 
 export default function ManageCharacters() {
   const [searchParams, setSearchParams] = useSearchParams();
@@ -18,6 +21,8 @@ export default function ManageCharacters() {
   const [editingCharacter, setEditingCharacter] = useState<Character | null>(null);
   const [showForm, setShowForm] = useState(false);
   const [isLoading, setIsLoading] = useState(true);
+  const [visibleCount, setVisibleCount] = useState(PAGE_SIZE);
+  const loadMoreRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     if (searchParams.get('add') === '1') {
@@ -34,6 +39,26 @@ export default function ManageCharacters() {
   useEffect(() => {
     filterCharacters();
   }, [characters, selectedCategory, searchTerm]);
+
+  // New search/filter → start again from the first batch
+  useEffect(() => {
+    setVisibleCount(PAGE_SIZE);
+  }, [selectedCategory, searchTerm]);
+
+  // Load the next batch when the sentinel below the grid comes into view
+  const hasMore = visibleCount < filteredCharacters.length;
+  useEffect(() => {
+    const sentinel = loadMoreRef.current;
+    if (!sentinel || !hasMore) return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries[0]?.isIntersecting) setVisibleCount((count) => count + PAGE_SIZE);
+      },
+      { rootMargin: '600px 0px' }
+    );
+    observer.observe(sentinel);
+    return () => observer.disconnect();
+  }, [hasMore, visibleCount]);
 
   const loadCharacters = async () => {
     setIsLoading(true);
@@ -137,24 +162,12 @@ export default function ManageCharacters() {
   }
 
   return (
-    <div className="p-6">
+    <div className="overflow-x-hidden px-4 py-6 md:px-8">
       <div className="max-w-6xl mx-auto">
-        {/* Header */}
-        <div className="flex justify-between items-center mb-6">
-          <div>
-            <Link to="/">
-              <Button variant="outline" size="icon">
-                <ArrowLeft size={20} />
-              </Button>
-            </Link>
-          </div>
-          <h1 className="text-3xl font-bold bg-gradient-to-r from-blue-600 to-indigo-600 bg-clip-text text-transparent">
-            Manage Characters
-          </h1>
-          <Button onClick={() => setShowForm(true)} size="icon">
-            <Plus size={20} />
-          </Button>
-        </div>
+        {/* Header (adding characters is done with the floating + button) */}
+        <h1 className="mb-6 text-center text-3xl font-bold bg-gradient-to-r from-blue-600 to-indigo-600 bg-clip-text text-transparent">
+          Manage Characters
+        </h1>
 
         {/* Filters and search */}
         <div className="flex flex-col sm:flex-row gap-3 mb-6">
@@ -207,66 +220,25 @@ export default function ManageCharacters() {
             </CardContent>
           </Card>
         ) : (
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-            {filteredCharacters.map((character) => (
-              <Card key={character.id} className="hover:shadow-lg transition-shadow">
-                <CardContent className="p-6">
-                  <div className="text-center mb-4">
-                    <div className="text-4xl font-bold mb-2">{character.chinese}</div>
-                    <div className="text-lg text-blue-600 mb-1">{character.pinyin}</div>
-                    <div className="text-gray-700 mb-2">{character.english}</div>
-                    <Badge variant="outline">{character.category}</Badge>
-                  </div>
-                  
-                  <div className="space-y-2 text-sm text-gray-600 mb-4">
-                    <div className="flex justify-between">
-                      <span>Score:</span>
-                      <Badge variant={character.score > 5 ? 'default' : character.score > 0 ? 'secondary' : 'outline'}>
-                        {character.score}
-                      </Badge>
-                    </div>
-                    <div className="flex justify-between">
-                      <span>Attempts:</span>
-                      <span>{character.attempts}</span>
-                    </div>
-                    <div className="flex justify-between">
-                      <span>Correct:</span>
-                      <span>{character.correctCount}</span>
-                    </div>
-                    <div className="flex justify-between">
-                      <span>Accuracy:</span>
-                      <span>
-                        {character.attempts > 0 
-                          ? `${Math.round((character.correctCount / character.attempts) * 100)}%`
-                          : 'N/A'
-                        }
-                      </span>
-                    </div>
-                  </div>
-                  
-                  <div className="flex gap-2">
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      onClick={() => handleEditCharacter(character)}
-                      className="flex-1"
-                    >
-                      <Pencil className="mr-2" size={14} />
-                      Edit
-                    </Button>
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      onClick={() => handleDeleteCharacter(character.id)}
-                      className="!bg-transparent !hover:bg-transparent border-red-500 text-red-500 hover:bg-red-50"
-                    >
-                      <Trash2 size={14} />
-                    </Button>
-                  </div>
-                </CardContent>
-              </Card>
-            ))}
-          </div>
+          <>
+            <div className="grid grid-cols-1 gap-4 md:grid-cols-2 md:gap-6 lg:grid-cols-3">
+              {filteredCharacters.slice(0, visibleCount).map((character) => (
+                <CharacterCard
+                  key={character.id}
+                  character={character}
+                  onEdit={handleEditCharacter}
+                  onDelete={handleDeleteCharacter}
+                />
+              ))}
+            </div>
+            {hasMore && (
+              <div ref={loadMoreRef} className="flex justify-center py-6">
+                <Button variant="outline" className="min-h-[44px]" onClick={() => setVisibleCount((count) => count + PAGE_SIZE)}>
+                  Show more ({filteredCharacters.length - visibleCount} left)
+                </Button>
+              </div>
+            )}
+          </>
         )}
       </div>
     </div>

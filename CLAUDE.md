@@ -115,6 +115,12 @@ The home page shows categories as a 2-column Pinterest-style mosaic (`src/compon
 - After adding/replacing an image run `npm run optimize-images` (center-crops to ≤4:3, 1024×768, JPEG q72)
 - Use arbitrary aspect classes (`aspect-[1/1]`): the `@tailwindcss/aspect-ratio` plugin disables named ones like `aspect-square`
 
+### Manage Characters Page
+
+- Each character is a `CharacterCard` (`src/components/CharacterCard.tsx`): a 3-stage swipeable carousel (1. word: chinese, pinyin + translation, category · 2. study stats · 3. Edit/Delete) built with native CSS scroll-snap (no JS carousel library, so hundreds of cards stay light) and 3 tappable stage dots
+- The list renders 60 cards at a time and loads the next batch when the end of the list scrolls into view (IntersectionObserver, with a "Show more" button fallback); search/filter reset it to the first batch
+- No back arrow or "+" next to the title: adding is done with the floating + button (`FloatingAddCharacterButton`)
+
 ### Category Filtering
 
 Categories are derived dynamically from existing characters, not stored separately. Both Index and ManageCharacters pages compute categories using:
