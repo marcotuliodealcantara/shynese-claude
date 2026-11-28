@@ -279,9 +279,9 @@ export const storage = {
       { chinese: '谢谢', pinyin: 'xiè xiè', english: 'thank you', category: 'Expressions' },
       { chinese: '水', pinyin: 'shuǐ', english: 'water', category: 'Nature' },
       { chinese: '火', pinyin: 'huǒ', english: 'fire', category: 'Nature' },
-      { chinese: '一', pinyin: 'yī', english: 'one', category: 'Numbers' },
-      { chinese: '二', pinyin: 'èr', english: 'two', category: 'Numbers' },
-      { chinese: '三', pinyin: 'sān', english: 'three', category: 'Numbers' }
+      { chinese: '一', pinyin: 'yī', english: 'one', category: 'Numbers & Dates' },
+      { chinese: '二', pinyin: 'èr', english: 'two', category: 'Numbers & Dates' },
+      { chinese: '三', pinyin: 'sān', english: 'three', category: 'Numbers & Dates' }
     ];
 
     for (const char of sampleCharacters) {

@@ -16,7 +16,6 @@ export const CATEGORIES = [
   'Locations',
   'Measure Words',
   'Nature',
-  'Numbers',
   'Numbers & Dates',
   'Objects',
   'Professions & People',
