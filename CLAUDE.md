@@ -105,6 +105,7 @@ Supabase client is initialized in `src/lib/supabase.ts`. All data operations go 
 - Table `public.study_sessions` (migration in `supabase/migrations/`, RLS per user): one row per session, created on the first answer by `createSessionTracker` (`src/lib/session-tracker.ts`) and updated after each answer (`cards_answered`, `correct_count`, `completed`). If the table is missing, studying still works and the session simply isn't counted
 - Home stats (`src/components/HomeStats.tsx`, math in `src/lib/stats.ts`, local calendar days): current/best day streak and sessions in the last 7 days (from `study_sessions`), words reviewed in the last 7 days with `attempts >= 2`, and a minimal cumulative vocabulary-growth area chart (by `created_at`; title only, no axis or total, details on hover; lazy-loaded so Recharts stays out of the main bundle) — hidden entirely when no word was added in the last 30 days
 - New migrations go in `supabase/migrations/<timestamp>_<name>.sql` and are run in the Supabase SQL Editor
+- Account deletion (Account › Danger Zone) calls the `public.delete_own_account()` RPC: a SECURITY DEFINER function that deletes the caller's characters, study sessions and `auth.users` row in one transaction; the client then clears only its local session
 
 ### Home Category Mosaic
 
