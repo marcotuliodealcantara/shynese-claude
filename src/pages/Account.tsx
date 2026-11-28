@@ -193,7 +193,7 @@ export default function Account() {
           </CardHeader>
           <CardContent>
             <p className="text-sm text-gray-600 mb-4">
-              Deleting your account will remove all your characters and progress. This action cannot be undone.
+              Deleting your account will remove all your characters, progress and your login. This action cannot be undone.
             </p>
             <AlertDialog>
               <AlertDialogTrigger asChild>

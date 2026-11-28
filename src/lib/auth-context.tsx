@@ -119,35 +119,19 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   };
 
   const deleteAccount = async () => {
-    const { data: { user: currentUser } } = await supabase.auth.getUser();
+    // Deletes characters, study sessions and the auth.users row in one transaction
+    // (database function from supabase/migrations/20261128000000_delete_own_account.sql).
+    const { error } = await supabase.rpc('delete_own_account');
 
-    if (!currentUser) {
-      throw new Error('No user found');
+    if (error) {
+      throw error;
     }
 
-    // Delete all characters (cascading delete via RLS)
-    const { error: deleteError } = await supabase
-      .from('characters')
-      .delete()
-      .eq('user_id', currentUser.id);
-
-    if (deleteError) {
-      throw deleteError;
-    }
-
-    // Delete study sessions too (the auth user is kept, so ON DELETE CASCADE doesn't fire)
-    const { error: sessionsError } = await supabase
-      .from('study_sessions')
-      .delete()
-      .eq('user_id', currentUser.id);
-
-    if (sessionsError) {
-      throw sessionsError;
-    }
-
-    // Sign out (Supabase client SDK doesn't allow self-deletion)
-    // User account remains in auth.users but has no data
-    await signOut();
+    // The user no longer exists on the server, so only clear the local session
+    // (a server-side sign-out would fail for a deleted user).
+    await supabase.auth.signOut({ scope: 'local' });
+    setUser(null);
+    setSession(null);
 
     // Redirect to auth page
     window.location.href = '/auth';
