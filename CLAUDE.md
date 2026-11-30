@@ -97,8 +97,15 @@ Supabase client is initialized in `src/lib/supabase.ts`. All data operations go 
 1. User selects category on Index page
 2. `storage.getStudySession()` fetches characters sorted by learning priority
 3. `flashcardLogic.createSession()` creates a session object tracking progress
-4. For each answer, `storage.recordAnswer()` updates the database
+4. For each answer the session advances immediately and `storage.recordAnswer()` saves it in the background (pending saves are awaited before the home stats refresh)
 5. Session completes when all cards are answered, showing accuracy stats
+
+### Flashcard Swipe
+
+`FlashCard` (`src/components/FlashCard.tsx`, remounted per card via `key`) is a Tinder-style card stack built on Pointer Events + Web Animations (no gesture library):
+- The card follows the finger 1:1 through direct style writes (no React re-render per frame), tilts (opposite way when grabbed on the bottom half) and fades in a Correct/Incorrect stamp; the next card waits underneath and grows into place
+- Release decides: past 30% of the card width, or a flick ≥ 0.5 px/ms; flicking back toward the center cancels. A decision flies the card off at the finger's speed (min 1.6 px/ms) and calls `onAnswer` when it lands; otherwise it springs back (CSS `linear()` spring)
+- `touch-action: pan-y` keeps vertical page scrolling; the buttons play the same fly-off; the session page uses `overflow-clip` so a flying card never widens the page
 
 ### Study Sessions & Home Stats
 
