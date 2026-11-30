@@ -27,6 +27,8 @@ export default function Index() {
   const [sessionDates, setSessionDates] = useState<Date[]>([]);
   // Records the current session in public.study_sessions
   const sessionTrackerRef = useRef<SessionTracker | null>(null);
+  // Answers still being saved (saved in the background so the next card shows up right away)
+  const pendingAnswersRef = useRef<Promise<void>[]>([]);
 
   useEffect(() => {
     const init = async () => {
@@ -54,7 +56,9 @@ export default function Index() {
   // Wait for the session's pending writes, then refresh the home stats.
   const refreshAfterSession = async () => {
     const tracker = sessionTrackerRef.current;
-    await tracker?.flush();
+    const pendingAnswers = pendingAnswersRef.current;
+    pendingAnswersRef.current = [];
+    await Promise.allSettled([...pendingAnswers, tracker?.flush()]);
     // Only clear it if no new session ("Study Again") started meanwhile
     if (sessionTrackerRef.current === tracker) sessionTrackerRef.current = null;
     await Promise.all([loadCharacters(), loadSessionDates()]);
@@ -90,29 +94,31 @@ export default function Index() {
     startStudySession(category, size);
   };
 
-  const handleAnswer = async (isCorrect: boolean) => {
+  const handleAnswer = (isCorrect: boolean) => {
     if (!session) return;
 
     const currentCharacter = flashcardLogic.getCurrentCharacter(session);
-    if (currentCharacter) {
-      // Record the answer in storage
-      await storage.recordAnswer(currentCharacter.id, isCorrect);
-      
-      // Update session
-      const updatedSession = flashcardLogic.recordAnswerAndNext(session, isCorrect);
-      setSession(updatedSession);
+    if (!currentCharacter) return;
 
-      const completed = flashcardLogic.isSessionComplete(updatedSession);
-      sessionTrackerRef.current?.record({
-        cardsAnswered: updatedSession.currentIndex,
-        correctCount: updatedSession.correctAnswers,
-        completed,
-      });
+    // Move on immediately; the answer is saved in the background.
+    const updatedSession = flashcardLogic.recordAnswerAndNext(session, isCorrect);
+    setSession(updatedSession);
+    pendingAnswersRef.current.push(
+      storage
+        .recordAnswer(currentCharacter.id, isCorrect)
+        .catch((error) => console.error('Failed to record answer:', error))
+    );
 
-      if (completed) {
-        setShowResults(true);
-        await refreshAfterSession(); // Refresh characters and stats
-      }
+    const completed = flashcardLogic.isSessionComplete(updatedSession);
+    sessionTrackerRef.current?.record({
+      cardsAnswered: updatedSession.currentIndex,
+      correctCount: updatedSession.correctAnswers,
+      completed,
+    });
+
+    if (completed) {
+      setShowResults(true);
+      void refreshAfterSession(); // Waits for the pending answers, then refreshes characters and stats
     }
   };
 
@@ -179,12 +185,14 @@ export default function Index() {
                 <div className="text-sm text-blue-700">Accuracy</div>
               </div>
 
-              <div className="flex gap-4 justify-center">
-                <Button onClick={() => startStudySession(selectedCategory, sessionSize)} size="lg">
+              <div className="flex justify-center gap-3">
+                <Button
+                  onClick={() => startStudySession(selectedCategory, sessionSize)}
+                  className="min-h-[44px] px-4 text-base"
+                >
                   Study Again
                 </Button>
-                <Button variant="outline" onClick={resetSession} size="lg">
-                  <RotateCcw className="mr-2" size={20} />
+                <Button variant="outline" onClick={resetSession} className="min-h-[44px] px-4 text-base">
                   Back to Menu
                 </Button>
               </div>
@@ -197,7 +205,8 @@ export default function Index() {
 
   if (session && currentCharacter) {
     return (
-      <div className="p-6">
+      // overflow-clip: a card swiped off-screen must not widen the page
+      <div className="overflow-clip px-4 py-6 md:px-8">
         <div className="max-w-2xl mx-auto">
           {/* Progress header */}
           <div className="mb-6">
@@ -236,9 +245,10 @@ export default function Index() {
 
           {/* Flashcard */}
           <FlashCard
+            key={currentCharacter.id}
             character={currentCharacter}
+            nextCharacter={session.characters[session.currentIndex + 1] ?? null}
             onAnswer={handleAnswer}
-            showAnswer={true}
           />
 
           {/* Back button */}
