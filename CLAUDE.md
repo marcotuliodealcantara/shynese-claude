@@ -18,6 +18,7 @@ A Chinese character flashcard app with spaced repetition, built with React, Type
 - **Package Manager**: npm (`package-lock.json`)
 - **Node**: 22 (`.nvmrc`; run `nvm use` — the build fails on Node < 20)
 - **Hosting**: Firebase Hosting (project `yici-55751`) as an installable PWA (`vite-plugin-pwa`)
+- **Edge Functions**: Supabase (`supabase/functions/`, Deno) for server-side calls with secret keys
 
 ## Development Commands
 
@@ -127,6 +128,13 @@ The home page shows categories as a 2-column Pinterest-style mosaic (`src/compon
 - Each character is a `CharacterCard` (`src/components/CharacterCard.tsx`): a 3-stage swipeable carousel (1. word: chinese, pinyin + translation, category · 2. study stats · 3. Edit/Delete) built with native CSS scroll-snap (no JS carousel library, so hundreds of cards stay light) and 3 tappable stage dots
 - The list renders 60 cards at a time and loads the next batch when the end of the list scrolls into view (IntersectionObserver, with a "Show more" button fallback); search/filter reset it to the first batch
 - No back arrow or "+" next to the title: adding is done with the floating + button (`FloatingAddCharacterButton`)
+
+### Add Character: Auto-fill (Translate)
+
+- `CharacterForm` adds a word in two steps: type the Chinese and tap **Continue** → pinyin (offline, `pinyin-pro`, lazy-loaded chunk) and English (Google Cloud Translation) are filled in for review, then category + Add. Editing shows every field; changing the Chinese brings Continue back. Auto-fill never overwrites a pinyin/English the user typed (unless empty)
+- Translation goes through the Supabase Edge Function `supabase/functions/translate` (client: `src/lib/translate.ts`, `supabase.functions.invoke`). The function only serves signed-in users, caps input at 100 chars, and keeps the Google API key in the secret `GOOGLE_TRANSLATE_API_KEY` (key restricted to the Cloud Translation API, in GCP project `yici-55751`)
+- Cost guard: the Google project's quota "characters per day" is capped at 15,000 (stays inside the 500K/month free tier; over it the function returns `daily_limit`) plus a US$1 budget alert (alerts only notify)
+- Deploy the function with the Supabase CLI (project `wdqnetlyvkdbktvocvpy`): `supabase functions deploy translate --no-verify-jwt` (the function checks the session itself); secrets are set in the dashboard (Edge Functions › Secrets)
 
 ### Category Filtering
 

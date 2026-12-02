@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { Loader2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -6,6 +7,7 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { CATEGORIES } from '@/lib/categories';
 import { Character, type CharacterInput } from '@/lib/storage';
+import { toPinyin, translateChineseToEnglish, translateErrorMessage } from '@/lib/translate';
 
 interface CharacterFormProps {
   character?: Character;
@@ -13,6 +15,12 @@ interface CharacterFormProps {
   onCancel: () => void;
 }
 
+type Field = 'chinese' | 'pinyin' | 'english' | 'category';
+
+// Two steps when adding: type the Chinese word and tap Continue → pinyin (generated offline) and
+// the English translation (Google, via the `translate` Edge Function) are filled in for review,
+// together with the category. Editing shows every field; changing the Chinese brings Continue back.
+// Auto-fill never overwrites a pinyin/English the user typed themselves (unless it is empty).
 export default function CharacterForm({ character, onSave, onCancel }: CharacterFormProps) {
   const [formData, setFormData] = useState({
     chinese: character?.chinese || '',
@@ -20,8 +28,17 @@ export default function CharacterForm({ character, onSave, onCancel }: Character
     english: character?.english || '',
     category: character?.category || ''
   });
-
   const [errors, setErrors] = useState<Record<string, string>>({});
+  // The Chinese text the pinyin/English currently belong to (null = not filled in yet).
+  const [filledFor, setFilledFor] = useState<string | null>(character ? character.chinese : null);
+  // Fields the user typed into (auto-fill leaves them alone).
+  const [edited, setEdited] = useState({ pinyin: false, english: false });
+  const [isFilling, setIsFilling] = useState(false);
+  const [translateNotice, setTranslateNotice] = useState('');
+
+  const chinese = formData.chinese.trim();
+  const showDetails = filledFor !== null;
+  const needsContinue = chinese !== '' && chinese !== filledFor;
 
   const validateForm = () => {
     const newErrors: Record<string, string> = {};
@@ -46,9 +63,49 @@ export default function CharacterForm({ character, onSave, onCancel }: Character
     return Object.keys(newErrors).length === 0;
   };
 
+  const handleContinue = async () => {
+    if (!chinese) {
+      setErrors({ chinese: 'Chinese character is required' });
+      return;
+    }
+
+    setIsFilling(true);
+    setTranslateNotice('');
+    const [pinyinResult, englishResult] = await Promise.allSettled([
+      toPinyin(chinese),
+      translateChineseToEnglish(chinese),
+    ]);
+
+    setFormData((prev) => ({
+      ...prev,
+      pinyin:
+        pinyinResult.status === 'fulfilled' && (!edited.pinyin || !prev.pinyin.trim())
+          ? pinyinResult.value
+          : prev.pinyin,
+      english:
+        englishResult.status === 'fulfilled' && (!edited.english || !prev.english.trim())
+          ? englishResult.value
+          : prev.english,
+    }));
+    if (englishResult.status === 'rejected') {
+      console.error('Translation failed:', englishResult.reason);
+      setTranslateNotice(translateErrorMessage(englishResult.reason));
+    }
+    setErrors({});
+    setFilledFor(chinese);
+    setIsFilling(false);
+  };
+
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    
+    if (isFilling) return;
+
+    // Enter on the Chinese field (or the button) continues first.
+    if (needsContinue || !showDetails) {
+      void handleContinue();
+      return;
+    }
+
     if (validateForm()) {
       onSave({
         chinese: formData.chinese.trim(),
@@ -59,8 +116,12 @@ export default function CharacterForm({ character, onSave, onCancel }: Character
     }
   };
 
-  const handleInputChange = (field: string, value: string) => {
+  const handleInputChange = (field: Field, value: string) => {
     setFormData(prev => ({ ...prev, [field]: value }));
+    if (field === 'pinyin' || field === 'english') {
+      setEdited((prev) => ({ ...prev, [field]: true }));
+    }
+    if (field === 'english') setTranslateNotice('');
     // Clear error when user starts typing
     if (errors[field]) {
       setErrors(prev => ({ ...prev, [field]: '' }));
@@ -78,72 +139,98 @@ export default function CharacterForm({ character, onSave, onCancel }: Character
             <Label htmlFor="chinese">Chinese Character</Label>
             <Input
               id="chinese"
+              lang="zh-CN"
+              autoFocus={!character}
+              autoComplete="off"
               value={formData.chinese}
               onChange={(e) => handleInputChange('chinese', e.target.value)}
               placeholder="你好"
-              className={errors.chinese ? 'border-red-500' : ''}
+              className={`min-h-[44px] text-base${errors.chinese ? ' border-red-500' : ''}`}
             />
             {errors.chinese && (
               <p className="text-sm text-red-500">{errors.chinese}</p>
             )}
-          </div>
-
-          <div className="space-y-2">
-            <Label htmlFor="pinyin">Pinyin</Label>
-            <Input
-              id="pinyin"
-              value={formData.pinyin}
-              onChange={(e) => handleInputChange('pinyin', e.target.value)}
-              placeholder="nǐ hǎo"
-              className={errors.pinyin ? 'border-red-500' : ''}
-            />
-            {errors.pinyin && (
-              <p className="text-sm text-red-500">{errors.pinyin}</p>
+            {!showDetails && (
+              <p className="text-sm leading-relaxed text-gray-500">
+                Pinyin and the English translation are filled in for you to review.
+              </p>
             )}
           </div>
 
-          <div className="space-y-2">
-            <Label htmlFor="english">English Translation</Label>
-            <Input
-              id="english"
-              value={formData.english}
-              onChange={(e) => handleInputChange('english', e.target.value)}
-              placeholder="hello"
-              className={errors.english ? 'border-red-500' : ''}
-            />
-            {errors.english && (
-              <p className="text-sm text-red-500">{errors.english}</p>
-            )}
-          </div>
+          {showDetails && (
+            <>
+              <div className="space-y-2">
+                <Label htmlFor="pinyin">Pinyin</Label>
+                <Input
+                  id="pinyin"
+                  autoComplete="off"
+                  value={formData.pinyin}
+                  onChange={(e) => handleInputChange('pinyin', e.target.value)}
+                  placeholder="nǐ hǎo"
+                  className={`min-h-[44px] text-base${errors.pinyin ? ' border-red-500' : ''}`}
+                />
+                {errors.pinyin && (
+                  <p className="text-sm text-red-500">{errors.pinyin}</p>
+                )}
+              </div>
 
-          <div className="space-y-2">
-            <Label htmlFor="category">Category</Label>
-            <Select
-              value={formData.category}
-              onValueChange={(value) => handleInputChange('category', value)}
-            >
-              <SelectTrigger
-                id="category"
-                className={`w-full min-h-[44px]${errors.category ? ' border-red-500' : ''}`}
-              >
-                <SelectValue placeholder="Select a category" />
-              </SelectTrigger>
-              <SelectContent>
-                {CATEGORIES.map((cat) => (
-                  <SelectItem key={cat} value={cat}>{cat}</SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-            {errors.category && (
-              <p className="text-sm text-red-500">{errors.category}</p>
-            )}
-          </div>
+              <div className="space-y-2">
+                <Label htmlFor="english">English Translation</Label>
+                <Input
+                  id="english"
+                  autoComplete="off"
+                  value={formData.english}
+                  onChange={(e) => handleInputChange('english', e.target.value)}
+                  placeholder="hello"
+                  className={`min-h-[44px] text-base${errors.english ? ' border-red-500' : ''}`}
+                />
+                {errors.english && (
+                  <p className="text-sm text-red-500">{errors.english}</p>
+                )}
+                {translateNotice && (
+                  <p className="text-sm leading-relaxed text-amber-700">{translateNotice}</p>
+                )}
+              </div>
+
+              <div className="space-y-2">
+                <Label htmlFor="category">Category</Label>
+                <Select
+                  value={formData.category}
+                  onValueChange={(value) => handleInputChange('category', value)}
+                >
+                  <SelectTrigger
+                    id="category"
+                    className={`w-full min-h-[44px]${errors.category ? ' border-red-500' : ''}`}
+                  >
+                    <SelectValue placeholder="Select a category" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {CATEGORIES.map((cat) => (
+                      <SelectItem key={cat} value={cat}>{cat}</SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+                {errors.category && (
+                  <p className="text-sm text-red-500">{errors.category}</p>
+                )}
+              </div>
+            </>
+          )}
 
           <div className="flex gap-2 pt-4">
-            <Button type="submit" className="flex-1">
-              {character ? 'Update' : 'Add'} Character
+            <Button type="submit" disabled={isFilling} className="min-h-[44px] flex-1">
+              {isFilling ? (
+                <>
+                  <Loader2 className="animate-spin" size={16} />
+                  Filling in…
+                </>
+              ) : needsContinue || !showDetails ? (
+                'Continue'
+              ) : (
+                `${character ? 'Update' : 'Add'} Character`
+              )}
             </Button>
-            <Button type="button" variant="outline" onClick={onCancel} className="flex-1">
+            <Button type="button" variant="outline" onClick={onCancel} className="min-h-[44px] flex-1">
               Cancel
             </Button>
           </div>
