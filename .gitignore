@@ -8,3 +8,8 @@ dist
 
 .firebase/
 firebase-debug.log
+
+# Supabase CLI local state
+supabase/.temp/
+supabase/.branches/
+supabase/functions/.env
