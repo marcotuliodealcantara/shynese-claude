@@ -150,11 +150,6 @@ export default function CharacterForm({ character, onSave, onCancel }: Character
             {errors.chinese && (
               <p className="text-sm text-red-500">{errors.chinese}</p>
             )}
-            {!showDetails && (
-              <p className="text-sm leading-relaxed text-gray-500">
-                Pinyin and the English translation are filled in for you to review.
-              </p>
-            )}
           </div>
 
           {showDetails && (
