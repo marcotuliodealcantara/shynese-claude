@@ -11,7 +11,7 @@ const BUCKET = 'tts-audio';
 const VOICE = 'cmn-CN-Chirp3-HD-Aoede';
 const MAX_MEMORY_ENTRIES = 200; // decoded words kept in memory for instant replays
 
-export type TtsErrorCode = 'daily_limit' | 'unauthorized' | 'blocked' | 'failed';
+export type TtsErrorCode = 'daily_limit' | 'rate_limited' | 'unauthorized' | 'blocked' | 'failed';
 
 export class TtsError extends Error {
   constructor(public code: TtsErrorCode) {
@@ -37,7 +37,9 @@ async function generateAudio(text: string): Promise<Blob> {
     let code: TtsErrorCode = 'failed';
     if (error instanceof FunctionsHttpError) {
       const body = await error.context.json().catch(() => null);
-      if (body?.error === 'daily_limit' || body?.error === 'unauthorized') code = body.error;
+      if (body?.error === 'daily_limit' || body?.error === 'rate_limited' || body?.error === 'unauthorized') {
+        code = body.error;
+      }
     }
     throw new TtsError(code);
   }
@@ -129,7 +131,9 @@ export function ttsErrorMessage(error: unknown): string {
   const code = error instanceof TtsError ? error.code : 'failed';
   switch (code) {
     case 'daily_limit':
-      return "Today's audio limit was reached. Try again tomorrow.";
+      return "Today's limit for new audio was reached. Words you've already heard still play.";
+    case 'rate_limited':
+      return 'Too many new words at once. Try again in a minute.';
     case 'unauthorized':
       return 'Your session expired. Sign in again to hear the audio.';
     case 'blocked':

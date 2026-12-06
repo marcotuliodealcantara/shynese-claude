@@ -142,7 +142,8 @@ The home page shows categories as a 2-column Pinterest-style mosaic (`src/compon
 - Voice: Google Cloud Text-to-Speech **Chirp 3 HD** `cmn-CN-Chirp3-HD-Aoede`. Audio is generated on demand (no backfill) by the Supabase Edge Function `supabase/functions/tts` (signed-in users only, max 30 chars, must contain Han characters; secret `GOOGLE_TTS_API_KEY`, a key restricted to the Text-to-Speech API in GCP project `yici-55751`)
 - Cache: public Storage bucket `tts-audio` (migration `20261205000000_create_tts_audio_bucket.sql`; no write policies, only the function's service role writes), shared by all users, key `<voice>/<hex of the UTF-8 bytes of the word>.mp3` — built identically in the function and in `src/lib/tts.ts`. The app fetches the public URL first and calls the function only on a miss; the service worker caches the files (`CacheFirst`, `tts-audio`) so heard words play offline. Changing the voice means changing `VOICE` in both places (old files simply stop being used)
 - The function returns the MP3 as `application/octet-stream`, because `supabase.functions.invoke` only returns a Blob for that type
-- Cost guard: the Text-to-Speech API's daily character quota is capped in GCP (like Translate). Deploy: `supabase functions deploy tts --no-verify-jwt`
+- Cost guard: Google only has per-minute quotas for Text-to-Speech, so the function enforces a **daily character budget** shared by all users: before each cache miss it calls the RPC `tts_consume_chars` (table `public.tts_usage`, one row per day in Brasília time; migration `20261206000000_tts_daily_limit.sql`; service role only). Default 30,000 chars/day (× 31 stays inside the 1M/month free tier), overridable with the secret `TTS_DAILY_CHAR_LIMIT`. Over the budget it returns `daily_limit`; Google's per-minute quota returns `rate_limited`. If the budget can't be checked it fails closed (nothing is sent to Google)
+- Deploy: `supabase functions deploy tts --no-verify-jwt`
 
 ### Category Filtering
 
