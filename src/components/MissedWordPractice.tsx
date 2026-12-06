@@ -5,7 +5,7 @@ import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import { Textarea } from '@/components/ui/textarea';
 import { storage, type Character } from '@/lib/storage';
-import { chineseSentenceError, SENTENCE_MAX_LENGTH } from '@/lib/chinese';
+import { chineseSentenceError, SENTENCE_MAX_HAN, SENTENCE_MAX_LENGTH } from '@/lib/chinese';
 
 interface MissedWordPracticeProps {
   // One word missed in the session, picked at random by the results screen
@@ -21,6 +21,8 @@ export default function MissedWordPractice({ character }: MissedWordPracticeProp
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState<string | null>(null);
   const word = character.chinese;
+  // "(nǐ hǎo, hello)" — skips whichever part is empty
+  const gloss = [character.pinyin, character.english].map((part) => part.trim()).filter(Boolean).join(', ');
 
   const handleSave = async () => {
     const validationError = chineseSentenceError(sentence, word);
@@ -61,11 +63,10 @@ export default function MissedWordPractice({ character }: MissedWordPracticeProp
     <div className="rounded-lg border border-gray-200 bg-gray-50 p-4 text-left">
       <label htmlFor="practice-sentence" className="block text-base leading-relaxed text-gray-700">
         You missed the word{' '}
-        <span lang="zh-CN" className="text-2xl font-semibold text-gray-900">
+        <span lang="zh-CN" className="text-xl font-semibold text-gray-900">
           {word}
         </span>
-        . This is your chance to practice. Write a short sentence (fewer than 15 words) using this word,
-        in Chinese only:
+        {gloss && ` (${gloss})`}, write a short sentence to practice this word:
       </label>
       <Textarea
         id="practice-sentence"
@@ -73,13 +74,14 @@ export default function MissedWordPractice({ character }: MissedWordPracticeProp
         value={sentence}
         maxLength={SENTENCE_MAX_LENGTH}
         rows={2}
+        placeholder={`Use Chinese only here, max ${SENTENCE_MAX_HAN} characters.`}
         onChange={(event) => {
           setSentence(event.target.value);
           if (error) setError(null);
         }}
         aria-invalid={error ? true : undefined}
         aria-describedby={error ? 'practice-sentence-error' : undefined}
-        className="mt-3 min-h-[88px] resize-none bg-white text-xl leading-relaxed"
+        className="mt-3 min-h-[88px] resize-none bg-white text-xl leading-relaxed placeholder:text-base"
       />
       {error && (
         <p id="practice-sentence-error" role="alert" className="mt-2 text-base text-red-600">
