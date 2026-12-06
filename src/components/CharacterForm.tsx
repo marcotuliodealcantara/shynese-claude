@@ -8,7 +8,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { CATEGORIES } from '@/lib/categories';
 import { Character, type CharacterInput } from '@/lib/storage';
 import { toPinyin, translateChineseToEnglish, translateErrorMessage } from '@/lib/translate';
-import { simplifiedChineseError } from '@/lib/chinese';
+import { chineseCharactersError } from '@/lib/chinese';
 
 interface CharacterFormProps {
   character?: Character;
@@ -22,8 +22,8 @@ type Field = 'chinese' | 'pinyin' | 'english' | 'category';
 // the English translation (Google, via the `translate` Edge Function) are filled in for review,
 // together with the category. Editing shows every field; changing the Chinese brings Continue back.
 // Auto-fill never overwrites a pinyin/English the user typed themselves (unless it is empty).
-// The Chinese must be Simplified Chinese characters only (checked on Continue and on save; when
-// editing, only if the Chinese was changed, so older entries stay editable).
+// The Chinese must be Chinese characters only, Simplified or Traditional (checked on Continue and
+// on save; when editing, only if the Chinese was changed, so older entries stay editable).
 export default function CharacterForm({ character, onSave, onCancel }: CharacterFormProps) {
   const [formData, setFormData] = useState({
     chinese: character?.chinese || '',
@@ -68,20 +68,19 @@ export default function CharacterForm({ character, onSave, onCancel }: Character
   };
 
   // Error for the Chinese field, or null. Unchanged words of an existing character are accepted.
-  const checkChinese = async (): Promise<string | null> => {
+  const checkChinese = (): string | null => {
     if (character && chinese === character.chinese.trim()) return null;
-    return simplifiedChineseError(chinese);
+    return chineseCharactersError(chinese);
   };
 
   const handleContinue = async () => {
-    setIsFilling(true);
-    const chineseError = await checkChinese();
+    const chineseError = checkChinese();
     if (chineseError) {
       setErrors({ chinese: chineseError });
-      setIsFilling(false);
       return;
     }
 
+    setIsFilling(true);
     setTranslateNotice('');
     const [pinyinResult, englishResult] = await Promise.allSettled([
       toPinyin(chinese),
@@ -119,13 +118,12 @@ export default function CharacterForm({ character, onSave, onCancel }: Character
     }
 
     if (!validateForm()) return;
-    setIsSaving(true);
-    const chineseError = await checkChinese();
+    const chineseError = checkChinese();
     if (chineseError) {
       setErrors((prev) => ({ ...prev, chinese: chineseError }));
-      setIsSaving(false);
       return;
     }
+    setIsSaving(true);
     try {
       await onSave({
         chinese: formData.chinese.trim(),
