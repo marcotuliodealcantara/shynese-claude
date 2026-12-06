@@ -4,6 +4,7 @@ import { Card } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
+import SpeakButton from '@/components/SpeakButton';
 import type { Character } from '@/lib/storage';
 
 const STAGES = ['Word', 'Stats', 'Actions'] as const;
@@ -39,7 +40,12 @@ export default function CharacterCard({ character, onEdit, onDelete }: Character
   const slides = [
     // 1. Word
     <div key="word" className="flex flex-col items-center gap-2 text-center">
-      <div className="text-4xl font-bold">{character.chinese}</div>
+      {/* Word with the pronunciation button (a mirrored spacer keeps the word centered) */}
+      <div className="flex items-center justify-center gap-1">
+        <span aria-hidden="true" className="w-11 shrink-0" />
+        <div className="text-4xl font-bold">{character.chinese}</div>
+        <SpeakButton text={character.chinese} />
+      </div>
       <div className="flex flex-wrap justify-center gap-x-2 text-lg leading-relaxed">
         <span className="text-blue-600">{character.pinyin}</span>
         <span className="text-gray-500">{character.english}</span>

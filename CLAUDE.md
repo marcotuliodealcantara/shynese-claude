@@ -18,7 +18,7 @@ A Chinese character flashcard app with spaced repetition, built with React, Type
 - **Package Manager**: npm (`package-lock.json`)
 - **Node**: 22 (`.nvmrc`; run `nvm use` — the build fails on Node < 20)
 - **Hosting**: Firebase Hosting (project `yici-55751`) as an installable PWA (`vite-plugin-pwa`)
-- **Edge Functions**: Supabase (`supabase/functions/`, Deno) for server-side calls with secret keys
+- **Edge Functions**: Supabase (`supabase/functions/`, Deno) for server-side calls with secret keys (`translate`, `tts`)
 
 ## Development Commands
 
@@ -135,6 +135,14 @@ The home page shows categories as a 2-column Pinterest-style mosaic (`src/compon
 - Translation goes through the Supabase Edge Function `supabase/functions/translate` (client: `src/lib/translate.ts`, `supabase.functions.invoke`). The function only serves signed-in users, caps input at 100 chars, and keeps the Google API key in the secret `GOOGLE_TRANSLATE_API_KEY` (key restricted to the Cloud Translation API, in GCP project `yici-55751`)
 - Cost guard: the Google project's quota "characters per day" is capped at 15,000 (stays inside the 500K/month free tier; over it the function returns `daily_limit`) plus a US$1 budget alert (alerts only notify)
 - Deploy the function with the Supabase CLI (project `wdqnetlyvkdbktvocvpy`): `supabase functions deploy translate --no-verify-jwt` (the function checks the session itself); secrets are set in the dashboard (Edge Functions › Secrets)
+
+### Pronunciation (Text-to-Speech)
+
+- A speaker button (`SpeakButton`) plays the Chinese word on the flashcard back (next to the pinyin) and on the Manage card's first stage. Client: `src/lib/tts.ts` (`speakChinese`, one shared `<audio>` element; a new word stops the previous one)
+- Voice: Google Cloud Text-to-Speech **Chirp 3 HD** `cmn-CN-Chirp3-HD-Aoede`. Audio is generated on demand (no backfill) by the Supabase Edge Function `supabase/functions/tts` (signed-in users only, max 30 chars, must contain Han characters; secret `GOOGLE_TTS_API_KEY`, a key restricted to the Text-to-Speech API in GCP project `yici-55751`)
+- Cache: public Storage bucket `tts-audio` (migration `20261205000000_create_tts_audio_bucket.sql`; no write policies, only the function's service role writes), shared by all users, key `<voice>/<hex of the UTF-8 bytes of the word>.mp3` — built identically in the function and in `src/lib/tts.ts`. The app fetches the public URL first and calls the function only on a miss; the service worker caches the files (`CacheFirst`, `tts-audio`) so heard words play offline. Changing the voice means changing `VOICE` in both places (old files simply stop being used)
+- The function returns the MP3 as `application/octet-stream`, because `supabase.functions.invoke` only returns a Blob for that type
+- Cost guard: the Text-to-Speech API's daily character quota is capped in GCP (like Translate). Deploy: `supabase functions deploy tts --no-verify-jwt`
 
 ### Category Filtering
 

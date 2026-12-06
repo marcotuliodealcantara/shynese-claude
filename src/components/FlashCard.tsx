@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Card, CardContent } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { RotateCcw, ThumbsUp, ThumbsDown } from 'lucide-react';
+import SpeakButton from '@/components/SpeakButton';
 import type { Character } from '@/lib/storage';
 import { cn } from '@/lib/utils';
 
@@ -361,7 +362,12 @@ export default function FlashCard({ character, nextCharacter, onAnswer }: FlashC
                 // Back: pinyin, meaning and the answer buttons
                 <div className="flex w-full flex-col items-center gap-4">
                   <div className="text-4xl font-bold text-gray-800">{character.chinese}</div>
-                  <div className="text-2xl font-medium text-blue-600">{character.pinyin}</div>
+                  {/* Pinyin with the pronunciation button (a mirrored spacer keeps the pinyin centered) */}
+                  <div className="flex items-center justify-center gap-1">
+                    <span aria-hidden="true" className="w-11 shrink-0" />
+                    <div className="text-2xl font-medium text-blue-600">{character.pinyin}</div>
+                    <SpeakButton text={character.chinese} />
+                  </div>
                   <div className="break-words text-xl leading-relaxed text-gray-700">{character.english}</div>
                   <div className="text-sm uppercase tracking-wide text-gray-500">{character.category}</div>
 

@@ -37,6 +37,19 @@ export default defineConfig(({ mode }) => ({
         globPatterns: ["**/*.{js,css,html,ico,png,svg,woff2}"],
         navigateFallback: "/index.html",
         cleanupOutdatedCaches: true,
+        // Text-to-Speech audio (public bucket `tts-audio`, see src/lib/tts.ts): a file for a given
+        // voice + word never changes, so once heard it is served from the cache, also offline.
+        runtimeCaching: [
+          {
+            urlPattern: ({ url }) => url.pathname.includes("/storage/v1/object/public/tts-audio/"),
+            handler: "CacheFirst",
+            options: {
+              cacheName: "tts-audio",
+              cacheableResponse: { statuses: [200] },
+              expiration: { maxEntries: 3000, maxAgeSeconds: 60 * 60 * 24 * 365 },
+            },
+          },
+        ],
       },
       devOptions: {
         enabled: mode === "development" && process.env.PWA_DEV === "true",
