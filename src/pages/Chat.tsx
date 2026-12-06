@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Loader2, MoreVertical, Trash2 } from 'lucide-react';
+import { useLocation, useNavigate } from 'react-router-dom';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import {
@@ -40,7 +41,17 @@ const TutorAvatar = ({ className = 'h-10 w-10 text-xl' }: { className?: string }
   </div>
 );
 
+// Router state other pages pass to have the chat send a word right away
+// (e.g. "Or get more context only" on the Session Complete screen).
+export interface ChatLocationState {
+  sendWord?: string;
+}
+
 export default function Chat() {
+  const location = useLocation();
+  const navigate = useNavigate();
+  // Word to send once the conversation has loaded (taken from the router state on the first render)
+  const autoSendRef = useRef<string | null>((location.state as ChatLocationState | null)?.sendWord?.trim() || null);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [outgoing, setOutgoing] = useState<OutgoingMessage[]>([]);
   const [hasMore, setHasMore] = useState(false);
@@ -78,6 +89,13 @@ export default function Chat() {
     storage.getCharacters().then((words) => setSuggestions(pickRandom(words, SUGGESTION_COUNT)));
   }, [isEmpty, suggestions.length]);
 
+  // Drop the router state right away so a reload or going back doesn't send the word again.
+  useEffect(() => {
+    if ((location.state as ChatLocationState | null)?.sendWord) {
+      navigate(location.pathname, { replace: true, state: null });
+    }
+  }, [location.state, location.pathname, navigate]);
+
   const loadOlder = useCallback(async () => {
     if (loadingOlder || oldestIdRef.current === undefined) return;
     setLoadingOlder(true);
@@ -105,6 +123,15 @@ export default function Chat() {
       toast.error(chatErrorMessage(error));
     }
   };
+
+  // Send the word passed in the router state, once, after the latest messages loaded
+  // (so the reply lands at the bottom of the history).
+  useEffect(() => {
+    const word = autoSendRef.current;
+    if (!word || isLoading || loadError) return;
+    autoSendRef.current = null;
+    void send(word);
+  }, [isLoading, loadError]); // send is recreated every render; the ref makes this run once per word
 
   const clearConversation = async () => {
     try {

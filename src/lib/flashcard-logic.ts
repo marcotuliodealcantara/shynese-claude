@@ -6,6 +6,8 @@ export interface StudySession {
   totalCards: number;
   correctAnswers: number;
   incorrectAnswers: number;
+  // Characters answered incorrectly, in answer order (feeds the practice on the results screen)
+  missedCharacters: Character[];
 }
 
 export type SessionSize = number | 'all';
@@ -64,7 +66,8 @@ export const flashcardLogic = {
       currentIndex: 0,
       totalCards: characters.length,
       correctAnswers: 0,
-      incorrectAnswers: 0
+      incorrectAnswers: 0,
+      missedCharacters: []
     };
   },
 
@@ -90,7 +93,10 @@ export const flashcardLogic = {
       ...session,
       currentIndex: session.currentIndex + 1,
       correctAnswers: isCorrect ? session.correctAnswers + 1 : session.correctAnswers,
-      incorrectAnswers: isCorrect ? session.incorrectAnswers : session.incorrectAnswers + 1
+      incorrectAnswers: isCorrect ? session.incorrectAnswers : session.incorrectAnswers + 1,
+      missedCharacters: isCorrect
+        ? session.missedCharacters
+        : [...session.missedCharacters, session.characters[session.currentIndex]]
     };
 
     return newSession;

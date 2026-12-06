@@ -8,10 +8,12 @@ import { Link } from 'react-router-dom';
 import FlashCard from '@/components/FlashCard';
 import CategoryMosaic from '@/components/CategoryMosaic';
 import HomeStats from '@/components/HomeStats';
+import MissedWordPractice from '@/components/MissedWordPractice';
 import SessionSizeDialog, { getSessionSizeLevels } from '@/components/SessionSizeDialog';
 import { storage, Character, EMPTY_SESSION_STATS, type SessionStats } from '@/lib/storage';
 import { flashcardLogic, StudySession, SessionSize } from '@/lib/flashcard-logic';
 import { createSessionTracker, type SessionTracker } from '@/lib/session-tracker';
+import { chineseCharactersError } from '@/lib/chinese';
 
 export default function Index() {
   const [characters, setCharacters] = useState<Character[]>([]);
@@ -23,6 +25,8 @@ export default function Index() {
   const [pendingCategory, setPendingCategory] = useState<string | null>(null);
   // Size of the current session, reused by "Study Again"
   const [sessionSize, setSessionSize] = useState<SessionSize>('all');
+  // One word missed in the finished session, picked at random for the practice on the results screen
+  const [practiceWord, setPracticeWord] = useState<Character | null>(null);
   // Streaks and recent sessions for the home stats (computed in the database)
   const [sessionStats, setSessionStats] = useState<SessionStats>(EMPTY_SESSION_STATS);
   // Records the current session in public.study_sessions
@@ -74,6 +78,7 @@ export default function Index() {
       sessionTrackerRef.current = createSessionTracker(category, studyCharacters.length);
       setSession(newSession);
       setShowResults(false);
+      setPracticeWord(null);
     }
   };
 
@@ -117,6 +122,9 @@ export default function Index() {
     });
 
     if (completed) {
+      // Only words written in Chinese characters (a few old entries may not be), so the sentence can use them
+      const missed = updatedSession.missedCharacters.filter((c) => chineseCharactersError(c.chinese) === null);
+      setPracticeWord(missed.length > 0 ? missed[Math.floor(Math.random() * missed.length)] : null);
       setShowResults(true);
       void refreshAfterSession(); // Waits for the pending answers, then refreshes characters and stats
     }
@@ -153,36 +161,31 @@ export default function Index() {
   if (showResults && session) {
     const finalStats = flashcardLogic.getStats(session);
     return (
-      <div className="p-6">
+      <div className="px-4 py-6 md:p-6">
         <div className="max-w-2xl mx-auto">
           <Card className="text-center">
-            <CardHeader>
-              <div className="mx-auto w-16 h-16 bg-green-100 rounded-full flex items-center justify-center mb-4">
-                <Trophy className="w-8 h-8 text-green-600" />
+            <CardHeader className="pb-4">
+              <div className="flex items-center justify-center gap-3">
+                <div className="w-10 h-10 shrink-0 bg-green-100 rounded-full flex items-center justify-center">
+                  <Trophy className="w-5 h-5 text-green-600" aria-hidden="true" />
+                </div>
+                <CardTitle className="text-2xl">Session Complete!</CardTitle>
               </div>
-              <CardTitle className="text-2xl">Session Complete!</CardTitle>
             </CardHeader>
             <CardContent className="space-y-6">
-              <div className="grid grid-cols-2 gap-4">
-                <div className="bg-green-50 p-4 rounded-lg">
-                  <div className="text-2xl font-bold text-green-600">
-                    {finalStats.correct}
-                  </div>
-                  <div className="text-sm text-green-700">Correct</div>
-                </div>
-                <div className="bg-red-50 p-4 rounded-lg">
-                  <div className="text-2xl font-bold text-red-600">
-                    {finalStats.incorrect}
-                  </div>
+              <div className="grid grid-cols-3 gap-2 sm:gap-4">
+                <div className="bg-red-50 px-2 py-3 rounded-lg">
+                  <div className="text-2xl font-bold text-red-600">{finalStats.incorrect}</div>
                   <div className="text-sm text-red-700">Incorrect</div>
                 </div>
-              </div>
-              
-              <div className="bg-blue-50 p-4 rounded-lg">
-                <div className="text-3xl font-bold text-blue-600">
-                  {finalStats.accuracy}%
+                <div className="bg-green-50 px-2 py-3 rounded-lg">
+                  <div className="text-2xl font-bold text-green-600">{finalStats.correct}</div>
+                  <div className="text-sm text-green-700">Correct</div>
                 </div>
-                <div className="text-sm text-blue-700">Accuracy</div>
+                <div className="bg-blue-50 px-2 py-3 rounded-lg">
+                  <div className="text-2xl font-bold text-blue-600">{finalStats.accuracy}%</div>
+                  <div className="text-sm text-blue-700">Accuracy</div>
+                </div>
               </div>
 
               <div className="flex justify-center gap-3">
@@ -196,6 +199,8 @@ export default function Index() {
                   Back to Menu
                 </Button>
               </div>
+
+              {practiceWord && <MissedWordPractice key={practiceWord.id} character={practiceWord} />}
             </CardContent>
           </Card>
         </div>

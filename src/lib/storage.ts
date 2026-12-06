@@ -279,6 +279,19 @@ export const storage = {
     return (data as { started_at: string }[]).map((row) => new Date(row.started_at));
   },
 
+  // --- Practice sentences (table public.practice_sentences) ---
+
+  // Save a sentence the user wrote with a word missed in a session. Throws on failure
+  // (e.g. migration not applied yet) so the form can show the error.
+  async savePracticeSentence(record: { characterId: string; word: string; sentence: string }): Promise<void> {
+    const { error } = await supabase.from('practice_sentences').insert({
+      character_id: record.characterId,
+      word: record.word,
+      sentence: record.sentence,
+    });
+    if (error) throw error;
+  },
+
   // Get all unique categories
   async getCategories(): Promise<string[]> {
     const { data, error } = await supabase
