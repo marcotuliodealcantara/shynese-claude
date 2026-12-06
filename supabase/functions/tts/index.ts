@@ -7,16 +7,20 @@
 //   <VOICE>/<hex of the UTF-8 bytes of the text>.mp3, shared by every user. The app plays cached
 //   words straight from the public URL and only calls this function on a cache miss.
 //   src/lib/tts.ts builds the same key — keep both in sync.
-// - Cost guard: inputs are capped at MAX_CHARS, and the Google project caps the characters
-//   per day (quota).
+// - Cost guard: inputs are capped at MAX_CHARS, and every cache miss reserves its characters in a
+//   daily budget shared by all users (table `tts_usage`, RPC `tts_consume_chars`; Google only has
+//   per-minute quotas for this API). DAILY_CHAR_LIMIT × 31 days stays inside the free tier
+//   (1M chars/month); override it with the secret TTS_DAILY_CHAR_LIMIT.
 //
 // Request:  POST { "text": "你好" }
 // Response: 200 application/octet-stream (the MP3 bytes)
-// Errors:   400 invalid input · 401 not signed in · 429 daily limit reached · 502 Google error
+// Errors:   400 invalid input · 401 not signed in · 429 daily_limit (our daily budget) or
+//           rate_limited (Google's per-minute quota) · 502 Google error
 
 import { createClient } from 'npm:@supabase/supabase-js@2.95.3';
 
 const MAX_CHARS = 30;
+const DAILY_CHAR_LIMIT = Number(Deno.env.get('TTS_DAILY_CHAR_LIMIT')) || 30_000;
 const BUCKET = 'tts-audio';
 const LANGUAGE = 'cmn-CN';
 const VOICE = 'cmn-CN-Chirp3-HD-Aoede';
@@ -92,19 +96,34 @@ Deno.serve(async (req) => {
   if (!HAN.test(text)) return json({ error: 'not_chinese' }, 400, origin);
 
   // 3. Already cached (e.g. generated a moment ago by another request)? Serve it.
-  // The service role bypasses RLS: it is the only one allowed to write to the bucket.
-  const storage = createClient(supabaseUrl, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!).storage.from(BUCKET);
+  // The service role bypasses RLS: it is the only one allowed to write to the bucket and to
+  // touch the daily budget.
+  const admin = createClient(supabaseUrl, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!);
+  const storage = admin.storage.from(BUCKET);
   const key = storageKey(text);
   const cached = await storage.download(key);
   if (cached.data) return mp3(cached.data, origin);
 
-  // 4. Synthesize with Google (key sent in a header, not in the URL).
   const apiKey = Deno.env.get('GOOGLE_TTS_API_KEY');
   if (!apiKey) {
     console.error('GOOGLE_TTS_API_KEY secret is not set');
     return json({ error: 'not_configured' }, 500, origin);
   }
 
+  // 4. Reserve the characters in today's budget before paying Google. Fails closed: if the
+  // budget can't be checked (e.g. migration not run), nothing is sent to Google. Characters of a
+  // request that then fails at Google stay counted (errs on the safe side).
+  const { data: reserved, error: budgetError } = await admin.rpc('tts_consume_chars', {
+    p_chars: [...text].length,
+    p_daily_limit: DAILY_CHAR_LIMIT,
+  });
+  if (budgetError) {
+    console.error('TTS daily budget check failed', budgetError.message);
+    return json({ error: 'not_configured' }, 500, origin);
+  }
+  if (reserved !== true) return json({ error: 'daily_limit' }, 429, origin);
+
+  // 5. Synthesize with Google (key sent in a header, not in the URL).
   const google = await fetch(GOOGLE_URL, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', 'X-Goog-Api-Key': apiKey },
@@ -118,9 +137,9 @@ Deno.serve(async (req) => {
   if (!google.ok) {
     const details = await google.text();
     console.error('Google Text-to-Speech error', google.status, details);
-    // 403/429 with a quota reason = our daily cap (or the per-minute limit) was reached.
+    // 403/429 with a quota reason = Google's per-minute quota was reached.
     if ((google.status === 403 || google.status === 429) && /limit|quota/i.test(details)) {
-      return json({ error: 'daily_limit' }, 429, origin);
+      return json({ error: 'rate_limited' }, 429, origin);
     }
     return json({ error: 'tts_failed' }, 502, origin);
   }
@@ -129,7 +148,7 @@ Deno.serve(async (req) => {
   if (typeof result?.audioContent !== 'string') return json({ error: 'tts_failed' }, 502, origin);
   const audio = base64ToBytes(result.audioContent);
 
-  // 5. Cache it. A failed upload (e.g. two requests racing on the same word) doesn't stop playback.
+  // 6. Cache it. A failed upload (e.g. two requests racing on the same word) doesn't stop playback.
   const upload = await storage.upload(key, audio, {
     contentType: 'audio/mpeg',
     cacheControl: '31536000', // the file for a given voice + text never changes
