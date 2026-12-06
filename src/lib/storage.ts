@@ -1,4 +1,5 @@
 import { supabase } from './supabase';
+import { computeStreaks, countSessionsLast7Days } from './stats';
 
 export interface Character {
   id: string;
@@ -19,6 +20,15 @@ export interface StudySessionProgress {
   correctCount: number;
   completed: boolean;
 }
+
+// Home stats from public.study_sessions (local calendar days)
+export interface SessionStats {
+  currentStreak: number;
+  longestStreak: number;
+  sessionsLast7Days: number;
+}
+
+export const EMPTY_SESSION_STATS: SessionStats = { currentStreak: 0, longestStreak: 0, sessionsLast7Days: 0 };
 
 // Fields the user types when adding or editing a character
 export type CharacterInput = Pick<Character, 'chinese' | 'pinyin' | 'english' | 'category'>;
@@ -230,6 +240,32 @@ export const storage = {
   },
 
   // Start time of every session (newest first) — enough for streaks and weekly counts.
+  // Home stats (streaks, sessions in the last 7 days), computed in the database in the user's
+  // time zone: one row whatever the history size. Falls back to the old browser-side math (from
+  // the newest session dates, capped at 1000 by the API) while the migration isn't applied.
+  async getStudySessionStats(): Promise<SessionStats> {
+    const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
+    const { data, error } = await supabase.rpc('study_session_stats', { p_tz: timeZone }).single();
+
+    if (error || !data) {
+      console.warn('study_session_stats unavailable, computing stats in the browser:', error?.message);
+      const dates = await this.getStudySessionDates();
+      const streaks = computeStreaks(dates);
+      return {
+        currentStreak: streaks.current,
+        longestStreak: streaks.longest,
+        sessionsLast7Days: countSessionsLast7Days(dates),
+      };
+    }
+
+    const row = data as { current_streak: number; longest_streak: number; sessions_last_7_days: number };
+    return {
+      currentStreak: row.current_streak,
+      longestStreak: row.longest_streak,
+      sessionsLast7Days: row.sessions_last_7_days,
+    };
+  },
+
   async getStudySessionDates(): Promise<Date[]> {
     const { data, error } = await supabase
       .from('study_sessions')

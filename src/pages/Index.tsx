@@ -9,7 +9,7 @@ import FlashCard from '@/components/FlashCard';
 import CategoryMosaic from '@/components/CategoryMosaic';
 import HomeStats from '@/components/HomeStats';
 import SessionSizeDialog, { getSessionSizeLevels } from '@/components/SessionSizeDialog';
-import { storage, Character } from '@/lib/storage';
+import { storage, Character, EMPTY_SESSION_STATS, type SessionStats } from '@/lib/storage';
 import { flashcardLogic, StudySession, SessionSize } from '@/lib/flashcard-logic';
 import { createSessionTracker, type SessionTracker } from '@/lib/session-tracker';
 
@@ -23,8 +23,8 @@ export default function Index() {
   const [pendingCategory, setPendingCategory] = useState<string | null>(null);
   // Size of the current session, reused by "Study Again"
   const [sessionSize, setSessionSize] = useState<SessionSize>('all');
-  // Start dates of the user's study sessions (for the home stats)
-  const [sessionDates, setSessionDates] = useState<Date[]>([]);
+  // Streaks and recent sessions for the home stats (computed in the database)
+  const [sessionStats, setSessionStats] = useState<SessionStats>(EMPTY_SESSION_STATS);
   // Records the current session in public.study_sessions
   const sessionTrackerRef = useRef<SessionTracker | null>(null);
   // Answers still being saved (saved in the background so the next card shows up right away)
@@ -34,7 +34,7 @@ export default function Index() {
     const init = async () => {
       try {
         await storage.initializeSampleData();
-        await Promise.all([loadCharacters(), loadSessionDates()]);
+        await Promise.all([loadCharacters(), loadSessionStats()]);
       } catch (error) {
         console.error('Failed to initialize:', error);
       } finally {
@@ -49,8 +49,8 @@ export default function Index() {
     setCharacters(allCharacters);
   };
 
-  const loadSessionDates = async () => {
-    setSessionDates(await storage.getStudySessionDates());
+  const loadSessionStats = async () => {
+    setSessionStats(await storage.getStudySessionStats());
   };
 
   // Wait for the session's pending writes, then refresh the home stats.
@@ -61,7 +61,7 @@ export default function Index() {
     await Promise.allSettled([...pendingAnswers, tracker?.flush()]);
     // Only clear it if no new session ("Study Again") started meanwhile
     if (sessionTrackerRef.current === tracker) sessionTrackerRef.current = null;
-    await Promise.all([loadCharacters(), loadSessionDates()]);
+    await Promise.all([loadCharacters(), loadSessionStats()]);
   };
 
   const startStudySession = async (category: string, size: SessionSize) => {
@@ -269,7 +269,7 @@ export default function Index() {
         {/* Progress stats + vocabulary growth */}
         {characters.length > 0 && (
           <div className="mb-6">
-            <HomeStats characters={characters} sessionDates={sessionDates} />
+            <HomeStats characters={characters} sessionStats={sessionStats} />
           </div>
         )}
 
