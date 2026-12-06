@@ -5,3 +5,7 @@ project_id = "yici"
 # The function checks the caller's session itself (works with legacy JWT keys and the new
 # publishable keys alike), so the gateway check is turned off.
 verify_jwt = false
+
+[functions.tts]
+# Same as `translate`: the function checks the caller's session itself.
+verify_jwt = false
