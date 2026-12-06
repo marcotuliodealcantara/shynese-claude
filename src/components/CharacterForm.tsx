@@ -8,10 +8,11 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { CATEGORIES } from '@/lib/categories';
 import { Character, type CharacterInput } from '@/lib/storage';
 import { toPinyin, translateChineseToEnglish, translateErrorMessage } from '@/lib/translate';
+import { simplifiedChineseError } from '@/lib/chinese';
 
 interface CharacterFormProps {
   character?: Character;
-  onSave: (character: CharacterInput) => void;
+  onSave: (character: CharacterInput) => void | Promise<void>;
   onCancel: () => void;
 }
 
@@ -21,6 +22,8 @@ type Field = 'chinese' | 'pinyin' | 'english' | 'category';
 // the English translation (Google, via the `translate` Edge Function) are filled in for review,
 // together with the category. Editing shows every field; changing the Chinese brings Continue back.
 // Auto-fill never overwrites a pinyin/English the user typed themselves (unless it is empty).
+// The Chinese must be Simplified Chinese characters only (checked on Continue and on save; when
+// editing, only if the Chinese was changed, so older entries stay editable).
 export default function CharacterForm({ character, onSave, onCancel }: CharacterFormProps) {
   const [formData, setFormData] = useState({
     chinese: character?.chinese || '',
@@ -34,6 +37,7 @@ export default function CharacterForm({ character, onSave, onCancel }: Character
   // Fields the user typed into (auto-fill leaves them alone).
   const [edited, setEdited] = useState({ pinyin: false, english: false });
   const [isFilling, setIsFilling] = useState(false);
+  const [isSaving, setIsSaving] = useState(false);
   const [translateNotice, setTranslateNotice] = useState('');
 
   const chinese = formData.chinese.trim();
@@ -63,13 +67,21 @@ export default function CharacterForm({ character, onSave, onCancel }: Character
     return Object.keys(newErrors).length === 0;
   };
 
+  // Error for the Chinese field, or null. Unchanged words of an existing character are accepted.
+  const checkChinese = async (): Promise<string | null> => {
+    if (character && chinese === character.chinese.trim()) return null;
+    return simplifiedChineseError(chinese);
+  };
+
   const handleContinue = async () => {
-    if (!chinese) {
-      setErrors({ chinese: 'Chinese character is required' });
+    setIsFilling(true);
+    const chineseError = await checkChinese();
+    if (chineseError) {
+      setErrors({ chinese: chineseError });
+      setIsFilling(false);
       return;
     }
 
-    setIsFilling(true);
     setTranslateNotice('');
     const [pinyinResult, englishResult] = await Promise.allSettled([
       toPinyin(chinese),
@@ -96,9 +108,9 @@ export default function CharacterForm({ character, onSave, onCancel }: Character
     setIsFilling(false);
   };
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (isFilling) return;
+    if (isFilling || isSaving) return;
 
     // Enter on the Chinese field (or the button) continues first.
     if (needsContinue || !showDetails) {
@@ -106,13 +118,23 @@ export default function CharacterForm({ character, onSave, onCancel }: Character
       return;
     }
 
-    if (validateForm()) {
-      onSave({
+    if (!validateForm()) return;
+    setIsSaving(true);
+    const chineseError = await checkChinese();
+    if (chineseError) {
+      setErrors((prev) => ({ ...prev, chinese: chineseError }));
+      setIsSaving(false);
+      return;
+    }
+    try {
+      await onSave({
         chinese: formData.chinese.trim(),
         pinyin: formData.pinyin.trim(),
         english: formData.english.trim(),
         category: formData.category.trim()
       });
+    } finally {
+      setIsSaving(false);
     }
   };
 
@@ -136,7 +158,7 @@ export default function CharacterForm({ character, onSave, onCancel }: Character
       <CardContent>
         <form onSubmit={handleSubmit} className="space-y-4">
           <div className="space-y-2">
-            <Label htmlFor="chinese">Chinese Character</Label>
+            <Label htmlFor="chinese">{character ? 'Chinese Character' : 'Input your new chinese character'}</Label>
             <Input
               id="chinese"
               lang="zh-CN"
@@ -213,11 +235,16 @@ export default function CharacterForm({ character, onSave, onCancel }: Character
           )}
 
           <div className="flex gap-2 pt-4">
-            <Button type="submit" disabled={isFilling} className="min-h-[44px] flex-1">
+            <Button type="submit" disabled={isFilling || isSaving} className="min-h-[44px] flex-1">
               {isFilling ? (
                 <>
                   <Loader2 className="animate-spin" size={16} />
                   Filling in…
+                </>
+              ) : isSaving ? (
+                <>
+                  <Loader2 className="animate-spin" size={16} />
+                  {character ? 'Updating…' : 'Adding…'}
                 </>
               ) : needsContinue || !showDetails ? (
                 'Continue'
@@ -225,7 +252,7 @@ export default function CharacterForm({ character, onSave, onCancel }: Character
                 `${character ? 'Update' : 'Add'} Character`
               )}
             </Button>
-            <Button type="button" variant="outline" onClick={onCancel} className="min-h-[44px] flex-1">
+            <Button type="button" variant="outline" onClick={onCancel} disabled={isSaving} className="min-h-[44px] flex-1">
               Cancel
             </Button>
           </div>
