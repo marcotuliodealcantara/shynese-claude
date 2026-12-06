@@ -3,7 +3,7 @@ import { Link, useNavigate } from 'react-router-dom';
 import { Button } from '@/components/ui/button';
 import { Sheet, SheetContent, SheetTrigger } from '@/components/ui/sheet';
 import { useAuth } from '@/lib/auth-context';
-import { User, LogOut, Library, Menu } from 'lucide-react';
+import { User, LogOut, Library, Menu, MessageCircle } from 'lucide-react';
 
 export function Navigation() {
   const { user, signOut } = useAuth();
@@ -19,15 +19,26 @@ export function Navigation() {
   };
 
   return (
-    <nav className="bg-white/80 backdrop-blur-sm border-b border-gray-200 px-4 md:px-6 py-4">
-      <div className="max-w-6xl mx-auto flex justify-between items-center">
-        {/* Branding */}
-        <Link to="/" className="text-2xl font-bold bg-gradient-to-r from-blue-600 to-indigo-600 bg-clip-text text-transparent">
+    <nav className="shrink-0 bg-white/80 backdrop-blur-sm border-b border-gray-200 px-4 md:px-6 py-2">
+      <div className="max-w-6xl mx-auto grid grid-cols-[1fr_auto_1fr] items-center">
+        {/* Chat with the tutor (left) */}
+        <div className="flex justify-start">
+          {user && (
+            <Button asChild variant="ghost" size="icon" className="min-h-[44px] min-w-[44px] [&_svg]:size-6">
+              <Link to="/chat" aria-label="Chat with your tutor">
+                <MessageCircle className="text-indigo-600" />
+              </Link>
+            </Button>
+          )}
+        </div>
+
+        {/* Branding (center) */}
+        <Link to="/" className="text-2xl font-bold bg-gradient-to-r from-blue-600 to-indigo-600 bg-clip-text text-transparent py-2">
           Yici
         </Link>
 
         {/* Desktop nav */}
-        <div className="hidden sm:flex items-center gap-4">
+        <div className="hidden sm:flex items-center justify-end gap-4">
           {user ? (
             <>
               <Link to="/manage">
@@ -59,12 +70,12 @@ export function Navigation() {
           )}
         </div>
 
-        {/* Mobile hamburger */}
-        <div className="sm:hidden">
+        {/* Mobile hamburger (right) */}
+        <div className="sm:hidden flex justify-end">
           <Sheet open={open} onOpenChange={setOpen}>
             <SheetTrigger asChild>
-              <Button variant="ghost" size="icon" aria-label="Open menu">
-                <Menu className="w-5 h-5" />
+              <Button variant="ghost" size="icon" className="min-h-[44px] min-w-[44px] [&_svg]:size-6" aria-label="Open menu">
+                <Menu />
               </Button>
             </SheetTrigger>
             <SheetContent side="right" className="w-64 pt-10">
@@ -74,6 +85,12 @@ export function Navigation() {
                     <div className="px-3 py-2 text-sm text-gray-500 truncate">
                       {user.user_metadata?.name || user.email}
                     </div>
+                    <Link to="/chat" onClick={close}>
+                      <Button variant="ghost" className="w-full justify-start min-h-[44px]">
+                        <MessageCircle className="w-4 h-4 mr-2" />
+                        Chat
+                      </Button>
+                    </Link>
                     <Link to="/manage" onClick={close}>
                       <Button variant="ghost" className="w-full justify-start min-h-[44px]">
                         <Library className="w-4 h-4 mr-2" />

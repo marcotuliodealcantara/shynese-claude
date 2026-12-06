@@ -9,3 +9,7 @@ verify_jwt = false
 [functions.tts]
 # Same as `translate`: the function checks the caller's session itself.
 verify_jwt = false
+
+[functions.tutor]
+# Same as `translate`: the function checks the caller's session itself.
+verify_jwt = false

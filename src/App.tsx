@@ -9,6 +9,7 @@ import Auth from './pages/Auth';
 import Index from './pages/Index';
 import ManageCharacters from './pages/ManageCharacters';
 import Account from './pages/Account';
+import Chat from './pages/Chat';
 import NotFound from './pages/NotFound';
 
 const queryClient = new QueryClient();
@@ -36,6 +37,14 @@ const App = () => (
               <ProtectedRoute>
                 <RootLayout>
                   <ManageCharacters />
+                </RootLayout>
+              </ProtectedRoute>
+            } />
+
+            <Route path="/chat" element={
+              <ProtectedRoute>
+                <RootLayout fullHeight>
+                  <Chat />
                 </RootLayout>
               </ProtectedRoute>
             } />

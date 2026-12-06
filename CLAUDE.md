@@ -69,6 +69,7 @@ When a user answers correctly, `score` increments by 1. Incorrect answers decrem
 
 - `/` - Main study interface (Index page)
 - `/manage` - Character management (CRUD operations)
+- `/chat` - Chat with the AI tutor (full-height layout, no floating "+")
 - `/*` - 404 page
 
 ### Database Integration
@@ -113,7 +114,7 @@ Supabase client is initialized in `src/lib/supabase.ts`. All data operations go 
 - Table `public.study_sessions` (migration in `supabase/migrations/`, RLS per user): one row per session, created on the first answer by `createSessionTracker` (`src/lib/session-tracker.ts`) and updated after each answer (`cards_answered`, `correct_count`, `completed`). If the table is missing, studying still works and the session simply isn't counted
 - Home stats (`src/components/HomeStats.tsx`, math in `src/lib/stats.ts`, local calendar days): current/best day streak and sessions in the last 7 days (from `study_sessions`), words reviewed in the last 7 days with `attempts >= 2`, and a minimal cumulative vocabulary-growth area chart (by `created_at`; title only, no axis or total, details on hover; lazy-loaded so Recharts stays out of the main bundle) — hidden entirely when no word was added in the last 30 days
 - New migrations go in `supabase/migrations/<timestamp>_<name>.sql` and are run in the Supabase SQL Editor
-- Account deletion (Account › Danger Zone) calls the `public.delete_own_account()` RPC: a SECURITY DEFINER function that deletes the caller's characters, study sessions and `auth.users` row in one transaction; the client then clears only its local session
+- Account deletion (Account › Danger Zone) calls the `public.delete_own_account()` RPC: a SECURITY DEFINER function that deletes the caller's characters, study sessions, chat (conversations, messages, tutor usage) and `auth.users` row in one transaction; the client then clears only its local session
 
 ### Home Category Mosaic
 
@@ -144,6 +145,16 @@ The home page shows categories as a 2-column Pinterest-style mosaic (`src/compon
 - The function returns the MP3 as `application/octet-stream`, because `supabase.functions.invoke` only returns a Blob for that type
 - Cost guard: Google only has per-minute quotas for Text-to-Speech, so the function enforces a **daily character budget** shared by all users: before each cache miss it calls the RPC `tts_consume_chars` (table `public.tts_usage`, one row per day in Brasília time; migration `20261206000000_tts_daily_limit.sql`; service role only). Default 30,000 chars/day (× 31 stays inside the 1M/month free tier), overridable with the secret `TTS_DAILY_CHAR_LIMIT`. Over the budget it returns `daily_limit`; Google's per-minute quota returns `rate_limited`. If the budget can't be checked it fails closed (nothing is sent to Google)
 - Deploy: `supabase functions deploy tts --no-verify-jwt`
+
+### Chat Tutor (phase 1: example sentences)
+
+- Header: chat button on the left (`/chat`, signed-in only), logo centered, menu on the right. `/chat` uses `RootLayout fullHeight` (`h-[100dvh]` column, page scrolls inside itself, no FAB); `index.html` sets `interactive-widget=resizes-content` so the Android keyboard shrinks the page instead of covering the message box
+- UI: `src/pages/Chat.tsx` + `src/components/chat/` (`MessageList` sticks to the bottom, loads older pages when the top scrolls into view and keeps the reading position; `MessageBubble`; `ChatComposer`: Enter sends on keyboards (never while an IME is composing), Enter = new line on touch, max 500 chars; `TypingIndicator`). Sends are optimistic: a failed message stays with "Try again"
+- Phase 1 behavior: the user sends a word of their vocabulary (Chinese, or one of its English meanings) and the tutor answers with an example sentence (zh + pinyin + en, word highlighted, speaker button when ≤ 30 chars). Anything else gets a fixed reply without calling the model. Level by vocabulary size: <50 beginner, <200 elementary, <500 intermediate, else advanced; the prompt lists up to 150 known words (highest score first) and allows basic function words
+- Data (migration `20261207000000_create_chat.sql`): `chat_conversations` (one per user for now, created on the first message) and `chat_messages` (`role` user/tutor, plain `content`, structured tutor reply in `payload` jsonb with a `kind`: `example` / `info`). Browsers can only **select/delete** their own rows (RLS); all writes go through the RPC `chat_append_exchange` (service role), which saves the user message and the reply together, only after the reply is ready. Client reads in `src/lib/chat.ts`, cursor pagination on `id` (50 per page)
+- Edge Function `supabase/functions/tutor`: Gemini Developer API (free tier) via REST with structured JSON output; secrets `GEMINI_API_KEY` (from Google AI Studio), optional `GEMINI_MODEL` (default `gemini-flash-lite-latest`) and `TUTOR_DAILY_LIMIT` (default 100 Gemini calls per user per Brasília day, table `tutor_usage`, RPC `tutor_consume_request`, fails closed). The student's text is never logged
+- Privacy note: on the free tier Google may use prompts to improve its products — fine while it's a single-user prototype; phase 3 moves to a paid key, app-level encryption and retention rules
+- Deploy: `supabase functions deploy tutor --no-verify-jwt`
 
 ### Category Filtering
 
