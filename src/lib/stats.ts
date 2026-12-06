@@ -29,6 +29,8 @@ export interface Streaks {
   longest: number;
 }
 
+// The home stats normally come from the database (RPC study_session_stats, same rules);
+// computeStreaks and countSessionsLast7Days are only the fallback while it isn't available.
 export function computeStreaks(sessionDates: Date[], now: Date = new Date()): Streaks {
   const days = new Set(sessionDates.map(dayKey));
   if (days.size === 0) return { current: 0, longest: 0 };

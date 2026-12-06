@@ -1,21 +1,15 @@
 import { lazy, Suspense, useMemo } from 'react';
 import { Flame } from 'lucide-react';
 import { cn } from '@/lib/utils';
-import type { Character } from '@/lib/storage';
-import {
-  buildVocabularyGrowth,
-  computeStreaks,
-  countReviewedLast7Days,
-  countSessionsLast7Days,
-  hasRecentNewWords,
-} from '@/lib/stats';
+import type { Character, SessionStats } from '@/lib/storage';
+import { buildVocabularyGrowth, countReviewedLast7Days, hasRecentNewWords } from '@/lib/stats';
 
 // Recharts lives in its own chunk, fetched only when the chart renders.
 const VocabularyGrowthChart = lazy(() => import('./VocabularyGrowthChart'));
 
 interface HomeStatsProps {
   characters: Character[];
-  sessionDates: Date[];
+  sessionStats: SessionStats;
 }
 
 // One row of 3 on every screen, thin vertical lines between the stats.
@@ -42,9 +36,8 @@ function Stat({ value, label, hint, icon, className }: StatProps) {
   );
 }
 
-export default function HomeStats({ characters, sessionDates }: HomeStatsProps) {
-  const streaks = useMemo(() => computeStreaks(sessionDates), [sessionDates]);
-  const sessions7d = useMemo(() => countSessionsLast7Days(sessionDates), [sessionDates]);
+export default function HomeStats({ characters, sessionStats }: HomeStatsProps) {
+  const { currentStreak, longestStreak, sessionsLast7Days } = sessionStats;
   const reviewed7d = useMemo(() => countReviewedLast7Days(characters), [characters]);
   // Hide the growth chart when no word was added in the last 30 days (it would be a flat line)
   const growth = useMemo(
@@ -54,12 +47,12 @@ export default function HomeStats({ characters, sessionDates }: HomeStatsProps) 
 
   const stats: StatProps[] = [
     {
-      value: streaks.current,
+      value: currentStreak,
       label: 'Day streak',
-      hint: `Best: ${streaks.longest}`,
-      icon: streaks.current > 0 ? <Flame className="h-5 w-5 text-orange-500 sm:h-6 sm:w-6" aria-hidden /> : undefined,
+      hint: `Best: ${longestStreak}`,
+      icon: currentStreak > 0 ? <Flame className="h-5 w-5 text-orange-500 sm:h-6 sm:w-6" aria-hidden /> : undefined,
     },
-    { value: sessions7d, label: 'Sessions', hint: 'last 7 days' },
+    { value: sessionsLast7Days, label: 'Sessions', hint: 'last 7 days' },
     { value: reviewed7d, label: 'Reviewed', hint: 'last 7 days' },
   ];
 
