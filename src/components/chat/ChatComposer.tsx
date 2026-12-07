@@ -70,7 +70,7 @@ export default function ChatComposer({ onSend, disabled = false }: ChatComposerP
             onChange={(event) => setText(event.target.value)}
             onKeyDown={handleKeyDown}
             rows={1}
-            placeholder="Send a word…"
+            placeholder="Write in Chinese or English…"
             aria-label="Message"
             enterKeyHint="send"
             className={cn(
