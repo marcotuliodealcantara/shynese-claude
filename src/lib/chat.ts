@@ -15,10 +15,40 @@ export interface ExamplePayload {
   pinyin: string;
   en: string;
 }
+// Fixed replies of phase 1 (older messages only)
 export interface InfoPayload {
   kind: 'info';
 }
-export type MessagePayload = ExamplePayload | InfoPayload;
+
+// Conversation replies (phase 2)
+export interface TutorSentence {
+  zh: string;
+  pinyin: string;
+  en: string;
+}
+export interface Correction {
+  original: string;
+  corrected: string;
+  explanation: string;
+}
+interface ConversationFields {
+  sentences: TutorSentence[];
+  note: string;
+  // Weak words of the vocabulary the tutor used (highlighted)
+  practiced: string[];
+  // Words used in the reply that aren't in the vocabulary yet
+  newWords: TutorSentence[];
+}
+export interface ChatPayload extends ConversationFields {
+  kind: 'chat';
+}
+export interface CorrectionPayload extends ConversationFields {
+  kind: 'correction';
+  correction: Correction;
+}
+export type ConversationPayload = ChatPayload | CorrectionPayload;
+
+export type MessagePayload = ExamplePayload | InfoPayload | ConversationPayload;
 
 export interface ChatMessage {
   id: number;

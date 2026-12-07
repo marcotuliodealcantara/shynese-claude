@@ -150,8 +150,9 @@ export default function Chat() {
       <div className="flex items-end gap-2">
         <div className="max-w-[85%] sm:max-w-[75%] rounded-2xl rounded-bl-md bg-white px-4 py-3 shadow-sm">
           <p className="text-base leading-relaxed text-gray-800">
-            <span lang="zh-CN" className="text-xl">你好！</span> I'm your Mandarin tutor. Send me a word from your
-            vocabulary, in Chinese or in English, and I'll write an example sentence with it at your level.
+            <span lang="zh-CN" className="text-xl">你好！</span> I'm your Mandarin tutor. Let's chat in Chinese at
+            your level, using the words you're learning. Write in Chinese and I'll correct your mistakes, or in
+            English if you're stuck. Send a single word from your vocabulary to get an example sentence.
           </p>
         </div>
       </div>
@@ -181,7 +182,7 @@ export default function Chat() {
           <TutorAvatar />
           <div className="min-w-0 flex-1">
             <h1 className="text-base font-semibold leading-tight text-gray-900">Tutor</h1>
-            <p className="truncate text-sm text-gray-500">{sending ? 'typing…' : 'Example sentences from your words'}</p>
+            <p className="truncate text-sm text-gray-500">{sending ? 'typing…' : 'Chat in Chinese at your level'}</p>
           </div>
           <DropdownMenu>
             <DropdownMenuTrigger asChild>

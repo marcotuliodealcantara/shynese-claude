@@ -1,8 +1,8 @@
 import { format } from 'date-fns';
-import { AlertCircle, RotateCcw } from 'lucide-react';
+import { AlertCircle, ArrowDown, RotateCcw } from 'lucide-react';
 import SpeakButton from '@/components/SpeakButton';
 import { cn } from '@/lib/utils';
-import type { ChatMessage, ExamplePayload } from '@/lib/chat';
+import type { ChatMessage, ConversationPayload, Correction, ExamplePayload, TutorSentence } from '@/lib/chat';
 
 const HAN = /\p{Script=Han}/u;
 // The `tts` function speaks up to 30 characters, so only short sentences get a speaker button.
@@ -22,19 +22,25 @@ const Time = ({ date, className }: { date: Date; className?: string }) => (
   </time>
 );
 
-// The sentence with every occurrence of the target word highlighted.
-function HighlightedSentence({ sentence, word }: { sentence: string; word: string }) {
-  const parts = word ? sentence.split(word) : [sentence];
+const escapeRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+// The sentence with every occurrence of the given words highlighted (longest words first, so
+// 朋友们 wins over 朋友).
+function HighlightedSentence({ sentence, words }: { sentence: string; words: string[] }) {
+  const targets = [...new Set(words.filter(Boolean))].sort((a, b) => b.length - a.length);
+  if (!targets.length) return <>{sentence}</>;
+  const parts = sentence.split(new RegExp(`(${targets.map(escapeRegExp).join('|')})`));
   return (
     <>
-      {parts.map((part, i) => (
-        <span key={i}>
-          {part}
-          {i < parts.length - 1 && (
-            <mark className="rounded bg-amber-100 px-0.5 text-indigo-700">{word}</mark>
-          )}
-        </span>
-      ))}
+      {parts.map((part, i) =>
+        i % 2 === 1 ? (
+          <mark key={i} className="rounded bg-amber-100 px-0.5 text-indigo-700">
+            {part}
+          </mark>
+        ) : (
+          <span key={i}>{part}</span>
+        )
+      )}
     </>
   );
 }
@@ -48,7 +54,7 @@ function ExampleReply({ payload }: { payload: ExamplePayload }) {
       </p>
       <div className="flex items-start gap-1">
         <p lang="zh-CN" className="flex-1 text-2xl leading-relaxed text-gray-900 break-words">
-          <HighlightedSentence sentence={payload.zh} word={payload.word.chinese} />
+          <HighlightedSentence sentence={payload.zh} words={[payload.word.chinese]} />
         </p>
         {canSpeak && <SpeakButton text={payload.zh} className="-mr-2 -mt-1" />}
       </div>
@@ -58,16 +64,89 @@ function ExampleReply({ payload }: { payload: ExamplePayload }) {
   );
 }
 
+// What the student wrote → the corrected version → why.
+function CorrectionCard({ correction }: { correction: Correction }) {
+  return (
+    <div className="flex flex-col gap-1 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2">
+      <p className="text-sm font-medium text-amber-700">Correction</p>
+      <p lang="zh-CN" className="text-xl leading-relaxed text-gray-500 line-through decoration-red-400 break-words">
+        {correction.original}
+      </p>
+      <ArrowDown className="h-4 w-4 text-amber-600" aria-hidden />
+      <div className="flex items-start gap-1">
+        <p lang="zh-CN" className="flex-1 text-xl leading-relaxed font-medium text-emerald-700 break-words">
+          {correction.corrected}
+        </p>
+        {[...correction.corrected].length <= MAX_SPOKEN_CHARS && (
+          <SpeakButton text={correction.corrected} className="-mr-2 -mt-1" />
+        )}
+      </div>
+      <p className="text-base leading-relaxed text-gray-700 break-words">{correction.explanation}</p>
+    </div>
+  );
+}
+
+function SentenceBlock({ sentence, highlight }: { sentence: TutorSentence; highlight: string[] }) {
+  const canSpeak = [...sentence.zh].length <= MAX_SPOKEN_CHARS;
+  return (
+    <div className="flex flex-col">
+      <div className="flex items-start gap-1">
+        <p lang="zh-CN" className="flex-1 text-2xl leading-relaxed text-gray-900 break-words">
+          <HighlightedSentence sentence={sentence.zh} words={highlight} />
+        </p>
+        {canSpeak && <SpeakButton text={sentence.zh} className="-mr-2 -mt-1" />}
+      </div>
+      <p className="text-base leading-relaxed text-indigo-600 break-words">{sentence.pinyin}</p>
+      <p className="text-base leading-relaxed text-gray-600 break-words">{sentence.en}</p>
+    </div>
+  );
+}
+
+function ConversationReply({ payload }: { payload: ConversationPayload }) {
+  return (
+    <div className="flex flex-col gap-3">
+      {payload.kind === 'correction' && <CorrectionCard correction={payload.correction} />}
+      {payload.sentences.map((sentence, i) => (
+        <SentenceBlock key={i} sentence={sentence} highlight={payload.practiced ?? []} />
+      ))}
+      {payload.note && (
+        <p className="rounded-xl bg-indigo-50 px-3 py-2 text-base leading-relaxed text-gray-700 break-words">
+          {payload.note}
+        </p>
+      )}
+      {payload.newWords?.length > 0 && (
+        <div className="flex flex-col gap-1">
+          <p className="text-sm font-medium text-gray-500">New words</p>
+          <ul className="flex flex-wrap gap-x-4 gap-y-1">
+            {payload.newWords.map((word) => (
+              <li key={word.zh} className="text-base text-gray-600">
+                <span lang="zh-CN" className="text-xl text-gray-900">
+                  {word.zh}
+                </span>{' '}
+                {word.pinyin} · {word.en}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function TutorContent({ message }: { message: ChatMessage }) {
+  const payload = message.payload;
+  if (payload?.kind === 'example') return <ExampleReply payload={payload} />;
+  if ((payload?.kind === 'chat' || payload?.kind === 'correction') && payload.sentences?.length) {
+    return <ConversationReply payload={payload} />;
+  }
+  return <p className="text-base leading-relaxed text-gray-800 whitespace-pre-wrap break-words">{message.content}</p>;
+}
+
 export function TutorBubble({ message }: { message: ChatMessage }) {
-  const example = message.payload?.kind === 'example' ? message.payload : null;
   return (
     <div className="flex justify-start">
       <div className="max-w-[85%] sm:max-w-[75%] rounded-2xl rounded-bl-md bg-white px-4 pt-3 pb-2 shadow-sm">
-        {example ? (
-          <ExampleReply payload={example} />
-        ) : (
-          <p className="text-base leading-relaxed text-gray-800 whitespace-pre-wrap break-words">{message.content}</p>
-        )}
+        <TutorContent message={message} />
         <Time date={message.createdAt} className="mt-1 text-gray-400" />
       </div>
     </div>
