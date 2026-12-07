@@ -105,6 +105,7 @@ Supabase client is initialized in `src/lib/supabase.ts`. All data operations go 
 ### Missed-Word Practice (Session Complete screen)
 
 - The session keeps `missedCharacters` (`flashcard-logic.ts`); when it completes, `Index` picks **one** of them at random (only words written in Han characters). No misses = nothing shown. Component: `src/components/MissedWordPractice.tsx`
+- Prompt: "You missed the word 你好 (nǐ hǎo, hello), write a short sentence to practice this word:" (word in `text-xl`, pinyin + English from the character); placeholder "Use Chinese only here, max 30 characters."
 - The user writes a short sentence with the word: `chineseSentenceError` (`src/lib/chinese.ts`) accepts Han characters + full-width Chinese punctuation (，。！？、；：“”「」《》（）… etc.), rejects letters/pinyin/digits/spaces, requires the missed word and more than just it, max 30 Han characters (punctuation not counted; input capped at 40 chars)
 - **Save** inserts into `public.practice_sentences` (migration `20261209000000_create_practice_sentences.sql`: `character_id` → `characters(id) on delete set null`, `word` text kept, `sentence`, RLS select/insert/delete per user; `delete_own_account()` re-created to delete it too). Without the table the save shows an error toast
 - **Or get more context only** navigates to `/chat` with router state `{ sendWord }` (`ChatLocationState`); `Chat.tsx` drops the state at once (no resend on reload/back) and sends the word once, after the history loads
