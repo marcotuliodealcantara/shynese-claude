@@ -137,6 +137,18 @@ export const chat = {
       throw new ChatError('failed');
     }
   },
+
+  // Deletes what the tutor learned about the user (public.learner_profiles; rebuilt from the
+  // next ~20 messages).
+  async resetLearnerProfile(): Promise<void> {
+    const { data: { user } } = await supabase.auth.getUser();
+    if (!user) throw new ChatError('unauthorized');
+    const { error } = await supabase.from('learner_profiles').delete().eq('user_id', user.id);
+    if (error) {
+      console.error('Error resetting the learner profile:', error);
+      throw new ChatError('failed');
+    }
+  },
 };
 
 export function chatErrorMessage(error: unknown): string {
