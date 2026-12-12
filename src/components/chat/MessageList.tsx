@@ -2,13 +2,16 @@ import { Fragment, useEffect, useLayoutEffect, useRef } from 'react';
 import { format, isToday, isYesterday } from 'date-fns';
 import { Loader2 } from 'lucide-react';
 import type { ChatMessage } from '@/lib/chat';
-import { TutorBubble, UserBubble, type OutgoingMessage } from './MessageBubble';
+import { hasPartialContent, type PartialReply } from '@/lib/partial-reply';
+import { StreamingBubble, TutorBubble, UserBubble, type OutgoingMessage } from './MessageBubble';
 import TypingIndicator from './TypingIndicator';
 
 interface MessageListProps {
   messages: ChatMessage[];
   outgoing: OutgoingMessage[];
   typing: boolean;
+  // The tutor's reply while it streams in (replaces the typing dots once something arrived)
+  partial: PartialReply | null;
   hasMore: boolean;
   loadingOlder: boolean;
   onLoadOlder: () => void;
@@ -33,6 +36,7 @@ export default function MessageList({
   messages,
   outgoing,
   typing,
+  partial,
   hasMore,
   loadingOlder,
   onLoadOlder,
@@ -59,6 +63,16 @@ export default function MessageList({
     }
     prev.current = { firstId, lastKey, scrollHeight: el.scrollHeight };
   }, [firstId, lastKey]);
+
+  // While the reply streams in, follow it, unless the user scrolled up to read something else.
+  const partialSize = partial ? JSON.stringify(partial).length : 0;
+  useLayoutEffect(() => {
+    const el = scrollRef.current;
+    if (!el || !partialSize) return;
+    const fromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
+    if (fromBottom < 160) el.scrollTop = el.scrollHeight;
+    prev.current.scrollHeight = el.scrollHeight;
+  }, [partialSize]);
 
   // Load older messages when the top of the list scrolls into view.
   useEffect(() => {
@@ -118,7 +132,7 @@ export default function MessageList({
           </Fragment>
         ))}
 
-        {typing && <TypingIndicator />}
+        {typing && (hasPartialContent(partial) ? <StreamingBubble partial={partial} /> : <TypingIndicator />)}
       </div>
     </div>
   );

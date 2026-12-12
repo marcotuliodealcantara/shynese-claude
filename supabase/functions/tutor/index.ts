@@ -28,8 +28,14 @@
 //   secret TUTOR_DAILY_LIMIT).
 // - The student's text is never logged.
 //
-// Request:  POST { "text": "我今天很忙" }
+// Request:  POST { "text": "我今天很忙", "stream"?: true }
 // Response: 200 { "messages": [userRow, tutorRow] }   (rows of public.chat_messages)
+//           With "stream": true, a text/event-stream instead (errors found before the model is
+//           called still come as the JSON errors below):
+//             event: delta  data: {"text": "<next chunk of the model's JSON reply>"}
+//             event: reset  data: {}   (the reply was unusable; drop the chunks, a retry follows)
+//             event: done   data: {"messages": [userRow, tutorRow]}   (saved only now)
+//             event: error  data: {"error": "<code>"}
 // Errors:   400 invalid input · 401 not signed in · 429 daily_limit (our cap) or rate_limited
 //           (Gemini's quota) · 500 not_configured · 502 tutor_failed
 
@@ -38,8 +44,8 @@ import { createClient, type SupabaseClient } from 'npm:@supabase/supabase-js@2.9
 const MAX_CHARS = 500;
 const DAILY_LIMIT = Number(Deno.env.get('TUTOR_DAILY_LIMIT')) || 100;
 const MODEL = Deno.env.get('GEMINI_MODEL') || 'gemini-flash-lite-latest';
-const GEMINI_URL = `https://generativelanguage.googleapis.com/v1beta/models/${MODEL}:generateContent`;
-const GEMINI_TIMEOUT_MS = 25_000;
+const GEMINI_BASE = `https://generativelanguage.googleapis.com/v1beta/models/${MODEL}`;
+const GEMINI_TIMEOUT_MS = 30_000;
 const MAX_KNOWN_WORDS = 150;
 const PRACTICE_WORDS = 60; // of MAX_KNOWN_WORDS: weak words the tutor should bring up
 const HISTORY_MESSAGES = 20;
@@ -300,20 +306,25 @@ function chatContents(
   return [...history, { role: 'user', parts: [{ text: context }] }];
 }
 
-async function callGemini(
+// Calls Gemini and returns the reply text (JSON as a string). With onDelta, the reply is streamed
+// (streamGenerateContent, SSE) and every chunk of text is passed on as it arrives.
+async function callGeminiText(
   system: string,
   contents: Turn[],
   schema: unknown,
   apiKey: string,
   maxOutputTokens: number,
-  temperature = 0.9
-): Promise<unknown> {
+  temperature: number,
+  onDelta?: (text: string) => void
+): Promise<string> {
+  const url = onDelta ? `${GEMINI_BASE}:streamGenerateContent?alt=sse` : `${GEMINI_BASE}:generateContent`;
+  const signal = AbortSignal.timeout(GEMINI_TIMEOUT_MS);
   let response: Response;
   try {
-    response = await fetch(GEMINI_URL, {
+    response = await fetch(url, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey },
-      signal: AbortSignal.timeout(GEMINI_TIMEOUT_MS),
+      signal,
       body: JSON.stringify({
         systemInstruction: { parts: [{ text: system }] },
         contents,
@@ -341,8 +352,51 @@ async function callGemini(
     throw new GeminiError('tutor_failed');
   }
 
-  const result = await response.json();
-  const text = result?.candidates?.[0]?.content?.parts?.map((part: { text?: string }) => part.text ?? '').join('');
+  const textOf = (result: unknown) =>
+    ((result as { candidates?: { content?: { parts?: { text?: string }[] } }[] })?.candidates?.[0]?.content?.parts ?? [])
+      .map((part) => part.text ?? '')
+      .join('');
+
+  if (!onDelta) return textOf(await response.json());
+
+  // SSE: events separated by a blank line, each with one "data: <GenerateContentResponse>" line.
+  let full = '';
+  let buffer = '';
+  const decoder = new TextDecoder();
+  try {
+    for await (const chunk of response.body!) {
+      buffer += decoder.decode(chunk, { stream: true }).replace(/\r\n/g, '\n');
+      let end: number;
+      while ((end = buffer.indexOf('\n\n')) !== -1) {
+        const event = buffer.slice(0, end);
+        buffer = buffer.slice(end + 2);
+        for (const line of event.split('\n')) {
+          if (!line.startsWith('data:')) continue;
+          const piece = textOf(JSON.parse(line.slice(5)));
+          if (piece) {
+            full += piece;
+            onDelta(piece);
+          }
+        }
+      }
+    }
+  } catch (error) {
+    console.error('Gemini stream failed', error instanceof Error ? error.name : error);
+    throw new GeminiError('tutor_failed');
+  }
+  return full;
+}
+
+async function callGemini(
+  system: string,
+  contents: Turn[],
+  schema: unknown,
+  apiKey: string,
+  maxOutputTokens: number,
+  temperature = 0.9,
+  onDelta?: (text: string) => void
+): Promise<unknown> {
+  const text = await callGeminiText(system, contents, schema, apiKey, maxOutputTokens, temperature, onDelta);
   if (!text) return null;
   try {
     return JSON.parse(text);
@@ -424,17 +478,26 @@ function toChatReply(raw: unknown, studentText: string, words: Word[], practice:
   };
 }
 
+// Where a streamed reply goes while it is being written (nothing when the client wants JSON).
+interface Sink {
+  delta?: (text: string) => void;
+  reset?: () => void;
+}
+
 async function writeChatReply(
   level: Level,
   contents: Turn[],
   text: string,
   words: Word[],
   practice: Word[],
-  apiKey: string
+  apiKey: string,
+  sink: Sink
 ): Promise<ChatReply> {
   const system = chatSystemPrompt(level);
   for (let attempt = 0; attempt < 2; attempt++) {
-    const reply = toChatReply(await callGemini(system, contents, CHAT_SCHEMA, apiKey, 1536), text, words, practice);
+    if (attempt > 0) sink.reset?.();
+    const raw = await callGemini(system, contents, CHAT_SCHEMA, apiKey, 1536, 0.9, sink.delta);
+    const reply = toChatReply(raw, text, words, practice);
     if (reply) return reply;
   }
   throw new GeminiError('tutor_failed');
@@ -686,10 +749,43 @@ async function saveExchange(
   return data as unknown[];
 }
 
-function errorResponse(error: unknown, origin: string | null) {
+type Outcome = { messages: unknown[] } | { error: string; status: number };
+
+function failure(error: unknown): Outcome {
   const code = error instanceof GeminiError ? error.code : 'tutor_failed';
   const status = code === 'rate_limited' ? 429 : code === 'not_configured' ? 500 : 502;
-  return json({ error: code }, status, origin);
+  return { error: code, status };
+}
+
+// Server-sent events: the model's chunks as they arrive, then the saved messages (or an error).
+function streamResponse(origin: string | null, run: (sink: Sink) => Promise<Outcome>): Response {
+  const encoder = new TextEncoder();
+  const body = new ReadableStream<Uint8Array>({
+    async start(controller) {
+      let open = true;
+      const send = (event: string, data: unknown) => {
+        if (!open) return;
+        try {
+          controller.enqueue(encoder.encode(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`));
+        } catch {
+          open = false; // the client went away; keep going so the exchange is still saved
+        }
+      };
+      const outcome = await run({ delta: (text) => send('delta', { text }), reset: () => send('reset', {}) });
+      if ('messages' in outcome) send('done', { messages: outcome.messages });
+      else send('error', { error: outcome.error });
+      if (open) controller.close();
+    },
+  });
+  return new Response(body, {
+    status: 200,
+    headers: {
+      ...corsHeaders(origin),
+      'Content-Type': 'text/event-stream; charset=utf-8',
+      'Cache-Control': 'no-cache',
+      'X-Accel-Buffering': 'no',
+    },
+  });
 }
 
 // ---- Handler --------------------------------------------------------------------------------
@@ -710,7 +806,7 @@ Deno.serve(async (req) => {
   const userId = authData.user.id;
 
   // 2. Validate the input.
-  let payload: { text?: unknown };
+  let payload: { text?: unknown; stream?: unknown };
   try {
     payload = await req.json();
   } catch {
@@ -719,6 +815,7 @@ Deno.serve(async (req) => {
   const text = typeof payload.text === 'string' ? payload.text.trim().normalize('NFC') : '';
   if (!text) return json({ error: 'empty_text' }, 400, origin);
   if ([...text].length > MAX_CHARS) return json({ error: 'text_too_long', maxChars: MAX_CHARS }, 400, origin);
+  const wantsStream = payload.stream === true;
 
   // 3. The student's vocabulary, read as the student (RLS applies).
   const asUser = createClient(supabaseUrl, anonKey, {
@@ -759,32 +856,39 @@ Deno.serve(async (req) => {
   const word = findWord(text, words);
 
   // 5a. Exactly one word of the vocabulary: example sentence (phase 1), built from the words
-  //     the student knows best.
+  //     the student knows best. Not streamed (it is one short sentence).
   if (word) {
     const known = words
       .filter((w) => w.id !== word.id)
       .sort((a, b) => b.score - a.score)
       .slice(0, MAX_KNOWN_WORDS);
 
-    let example: Example;
-    try {
-      example = await writeExample(word, level, known, apiKey);
-    } catch (error) {
-      return errorResponse(error, origin);
-    }
+    const generateExample = async (): Promise<Outcome> => {
+      let example: Example;
+      try {
+        example = await writeExample(word, level, known, apiKey);
+      } catch (error) {
+        return failure(error);
+      }
+      const saved = await saveExchange(admin, userId, text, `${example.zh}\n${example.pinyin}\n${example.en}`, {
+        kind: 'example',
+        word: { id: word.id, chinese: word.chinese, pinyin: word.pinyin, english: word.english },
+        zh: example.zh,
+        pinyin: example.pinyin,
+        en: example.en,
+        level,
+        model: MODEL,
+      });
+      if (!saved) return { error: 'tutor_failed', status: 502 };
+      scheduleMemoryRefresh(admin, userId, apiKey);
+      return { messages: saved };
+    };
 
-    const saved = await saveExchange(admin, userId, text, `${example.zh}\n${example.pinyin}\n${example.en}`, {
-      kind: 'example',
-      word: { id: word.id, chinese: word.chinese, pinyin: word.pinyin, english: word.english },
-      zh: example.zh,
-      pinyin: example.pinyin,
-      en: example.en,
-      level,
-      model: MODEL,
-    });
-    if (!saved) return json({ error: 'tutor_failed' }, 502, origin);
-    scheduleMemoryRefresh(admin, userId, apiKey);
-    return json({ messages: saved }, 200, origin);
+    if (wantsStream) return streamResponse(origin, generateExample);
+    const outcome = await generateExample();
+    return 'messages' in outcome
+      ? json({ messages: outcome.messages }, 200, origin)
+      : json({ error: outcome.error }, outcome.status, origin);
   }
 
   // 5b. Anything else: conversation, with the recent history, the memory (summary + learner
@@ -801,26 +905,35 @@ Deno.serve(async (req) => {
     return json({ error: 'tutor_failed' }, 502, origin);
   }
   const { practice, strong } = vocabularySample(words);
+  const contents = chatContents(history, text, practice, strong, { summary, profile });
 
-  let reply: ChatReply;
-  try {
-    reply = await writeChatReply(level, chatContents(history, text, practice, strong, { summary, profile }), text, words, practice, apiKey);
-  } catch (error) {
-    return errorResponse(error, origin);
-  }
+  const generateReply = async (sink: Sink): Promise<Outcome> => {
+    let reply: ChatReply;
+    try {
+      reply = await writeChatReply(level, contents, text, words, practice, apiKey, sink);
+    } catch (error) {
+      return failure(error);
+    }
 
-  // 6. Save both messages and return them.
-  const saved = await saveExchange(admin, userId, text, chatContent(reply), {
-    kind: reply.kind,
-    ...(reply.correction ? { correction: reply.correction } : {}),
-    sentences: reply.sentences,
-    note: reply.note,
-    practiced: reply.practiced,
-    newWords: reply.newWords,
-    level,
-    model: MODEL,
-  });
-  if (!saved) return json({ error: 'tutor_failed' }, 502, origin);
-  scheduleMemoryRefresh(admin, userId, apiKey);
-  return json({ messages: saved }, 200, origin);
+    // 6. Save both messages (only now that the reply is complete) and return them.
+    const saved = await saveExchange(admin, userId, text, chatContent(reply), {
+      kind: reply.kind,
+      ...(reply.correction ? { correction: reply.correction } : {}),
+      sentences: reply.sentences,
+      note: reply.note,
+      practiced: reply.practiced,
+      newWords: reply.newWords,
+      level,
+      model: MODEL,
+    });
+    if (!saved) return { error: 'tutor_failed', status: 502 };
+    scheduleMemoryRefresh(admin, userId, apiKey);
+    return { messages: saved };
+  };
+
+  if (wantsStream) return streamResponse(origin, generateReply);
+  const outcome = await generateReply({});
+  return 'messages' in outcome
+    ? json({ messages: outcome.messages }, 200, origin)
+    : json({ error: outcome.error }, outcome.status, origin);
 });
