@@ -23,6 +23,7 @@ import MessageList from '@/components/chat/MessageList';
 import ChatComposer from '@/components/chat/ChatComposer';
 import type { OutgoingMessage } from '@/components/chat/MessageBubble';
 import { chat, chatErrorMessage, type ChatMessage } from '@/lib/chat';
+import type { PartialReply } from '@/lib/partial-reply';
 import { storage, type Character } from '@/lib/storage';
 
 const SUGGESTION_COUNT = 3;
@@ -54,6 +55,7 @@ export default function Chat() {
   const autoSendRef = useRef<string | null>((location.state as ChatLocationState | null)?.sendWord?.trim() || null);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [outgoing, setOutgoing] = useState<OutgoingMessage[]>([]);
+  const [partial, setPartial] = useState<PartialReply | null>(null);
   const [hasMore, setHasMore] = useState(false);
   const [isLoading, setIsLoading] = useState(true);
   const [loadError, setLoadError] = useState(false);
@@ -115,13 +117,16 @@ export default function Chat() {
     const localId = retryOf?.localId ?? crypto.randomUUID();
     const pending: OutgoingMessage = { localId, text, status: 'sending', createdAt: new Date() };
     setOutgoing((current) => [...current.filter((m) => m.localId !== localId), pending]);
+    setPartial(null);
     try {
-      const saved = await chat.sendMessage(text);
+      const saved = await chat.sendMessage(text, { onProgress: setPartial });
       setOutgoing((current) => current.filter((m) => m.localId !== localId));
       setMessages((current) => [...current, ...saved]);
     } catch (error) {
       setOutgoing((current) => current.map((m) => (m.localId === localId ? { ...m, status: 'failed' } : m)));
       toast.error(chatErrorMessage(error));
+    } finally {
+      setPartial(null);
     }
   };
 
@@ -234,6 +239,7 @@ export default function Chat() {
           messages={messages}
           outgoing={outgoing}
           typing={sending}
+          partial={partial}
           hasMore={hasMore}
           loadingOlder={loadingOlder}
           onLoadOlder={loadOlder}

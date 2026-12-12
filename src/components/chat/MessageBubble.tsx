@@ -3,6 +3,7 @@ import { AlertCircle, ArrowDown, RotateCcw } from 'lucide-react';
 import SpeakButton from '@/components/SpeakButton';
 import { cn } from '@/lib/utils';
 import type { ChatMessage, ConversationPayload, Correction, ExamplePayload, TutorSentence } from '@/lib/chat';
+import type { PartialReply } from '@/lib/partial-reply';
 
 const HAN = /\p{Script=Han}/u;
 // The `tts` function speaks up to 30 characters, so only short sentences get a speaker button.
@@ -64,40 +65,54 @@ function ExampleReply({ payload }: { payload: ExamplePayload }) {
   );
 }
 
-// What the student wrote → the corrected version → why.
-function CorrectionCard({ correction }: { correction: Correction }) {
+// What the student wrote → the corrected version → why. While streaming, fields may be partial
+// or missing and there is no speaker button yet.
+function CorrectionCard({ correction, streaming }: { correction: Partial<Correction>; streaming?: boolean }) {
   return (
     <div className="flex flex-col gap-1 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2">
       <p className="text-sm font-medium text-amber-700">Correction</p>
       <p lang="zh-CN" className="text-xl leading-relaxed text-gray-500 line-through decoration-red-400 break-words">
         {correction.original}
       </p>
-      <ArrowDown className="h-4 w-4 text-amber-600" aria-hidden />
-      <div className="flex items-start gap-1">
-        <p lang="zh-CN" className="flex-1 text-xl leading-relaxed font-medium text-emerald-700 break-words">
-          {correction.corrected}
-        </p>
-        {[...correction.corrected].length <= MAX_SPOKEN_CHARS && (
-          <SpeakButton text={correction.corrected} className="-mr-2 -mt-1" />
-        )}
-      </div>
-      <p className="text-base leading-relaxed text-gray-700 break-words">{correction.explanation}</p>
+      {correction.corrected && (
+        <>
+          <ArrowDown className="h-4 w-4 text-amber-600" aria-hidden />
+          <div className="flex items-start gap-1">
+            <p lang="zh-CN" className="flex-1 text-xl leading-relaxed font-medium text-emerald-700 break-words">
+              {correction.corrected}
+            </p>
+            {!streaming && [...correction.corrected].length <= MAX_SPOKEN_CHARS && (
+              <SpeakButton text={correction.corrected} className="-mr-2 -mt-1" />
+            )}
+          </div>
+        </>
+      )}
+      {correction.explanation && (
+        <p className="text-base leading-relaxed text-gray-700 break-words">{correction.explanation}</p>
+      )}
     </div>
   );
 }
 
-function SentenceBlock({ sentence, highlight }: { sentence: TutorSentence; highlight: string[] }) {
-  const canSpeak = [...sentence.zh].length <= MAX_SPOKEN_CHARS;
+interface SentenceBlockProps {
+  sentence: Partial<TutorSentence>;
+  highlight?: string[];
+  streaming?: boolean;
+}
+
+function SentenceBlock({ sentence, highlight = [], streaming }: SentenceBlockProps) {
+  const zh = sentence.zh ?? '';
+  const canSpeak = !streaming && !!zh && [...zh].length <= MAX_SPOKEN_CHARS;
   return (
     <div className="flex flex-col">
       <div className="flex items-start gap-1">
         <p lang="zh-CN" className="flex-1 text-2xl leading-relaxed text-gray-900 break-words">
-          <HighlightedSentence sentence={sentence.zh} words={highlight} />
+          <HighlightedSentence sentence={zh} words={highlight} />
         </p>
-        {canSpeak && <SpeakButton text={sentence.zh} className="-mr-2 -mt-1" />}
+        {canSpeak && <SpeakButton text={zh} className="-mr-2 -mt-1" />}
       </div>
-      <p className="text-base leading-relaxed text-indigo-600 break-words">{sentence.pinyin}</p>
-      <p className="text-base leading-relaxed text-gray-600 break-words">{sentence.en}</p>
+      {sentence.pinyin && <p className="text-base leading-relaxed text-indigo-600 break-words">{sentence.pinyin}</p>}
+      {sentence.en && <p className="text-base leading-relaxed text-gray-600 break-words">{sentence.en}</p>}
     </div>
   );
 }
@@ -140,6 +155,29 @@ function TutorContent({ message }: { message: ChatMessage }) {
     return <ConversationReply payload={payload} />;
   }
   return <p className="text-base leading-relaxed text-gray-800 whitespace-pre-wrap break-words">{message.content}</p>;
+}
+
+// The reply while it is still being written (server-sent events): what arrived so far, no
+// speaker buttons or highlights yet, and a pulsing dot where the text keeps coming.
+export function StreamingBubble({ partial }: { partial: PartialReply }) {
+  return (
+    <div className="flex justify-start" role="status" aria-live="polite" aria-busy="true">
+      <div className="max-w-[85%] sm:max-w-[75%] rounded-2xl rounded-bl-md bg-white px-4 pt-3 pb-3 shadow-sm">
+        <div className="flex flex-col gap-3">
+          {partial.correction && <CorrectionCard correction={partial.correction} streaming />}
+          {partial.sentences.map((sentence, i) => (
+            <SentenceBlock key={i} sentence={sentence} streaming />
+          ))}
+          {partial.note && (
+            <p className="rounded-xl bg-indigo-50 px-3 py-2 text-base leading-relaxed text-gray-700 break-words">
+              {partial.note}
+            </p>
+          )}
+        </div>
+        <span className="mt-2 block h-2 w-2 rounded-full bg-indigo-400 animate-pulse" aria-hidden />
+      </div>
+    </div>
+  );
 }
 
 export function TutorBubble({ message }: { message: ChatMessage }) {

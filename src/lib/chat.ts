@@ -1,5 +1,5 @@
-import { FunctionsHttpError } from '@supabase/supabase-js';
 import { supabase } from './supabase';
+import { parsePartialReply, type PartialReply } from './partial-reply';
 
 // Chat with the AI tutor. Messages are read straight from public.chat_messages (RLS: own rows
 // only) and written only by the `tutor` Edge Function (see supabase/functions/tutor).
@@ -84,6 +84,15 @@ export class ChatError extends Error {
   }
 }
 
+// Error code of the tutor function → ChatErrorCode
+function errorCode(code: unknown): ChatErrorCode {
+  if (code === 'text_too_long') return 'too_long';
+  if (code === 'daily_limit' || code === 'rate_limited' || code === 'unauthorized' || code === 'not_configured') {
+    return code;
+  }
+  return 'failed';
+}
+
 export const chat = {
   // Messages oldest → newest. `before` = id of the oldest message already loaded (older page).
   async listMessages(before?: number): Promise<{ messages: ChatMessage[]; hasMore: boolean }> {
@@ -106,25 +115,79 @@ export const chat = {
     };
   },
 
-  // Sends a message; resolves with the saved user message and the tutor's reply.
-  async sendMessage(text: string): Promise<ChatMessage[]> {
-    const { data, error } = await supabase.functions.invoke<{ messages: ChatMessageRow[] }>('tutor', {
-      body: { text },
-    });
+  // Sends a message; resolves with the saved user message and the tutor's reply. The reply is
+  // streamed (server-sent events): onProgress gets what can already be shown of it, and null when
+  // the tutor starts over (an unusable reply is retried once by the function).
+  async sendMessage(
+    text: string,
+    { onProgress }: { onProgress?: (partial: PartialReply | null) => void } = {}
+  ): Promise<ChatMessage[]> {
+    const { data: { session } } = await supabase.auth.getSession();
+    if (!session) throw new ChatError('unauthorized');
 
-    if (error) {
-      let code: ChatErrorCode = 'failed';
-      if (error instanceof FunctionsHttpError) {
-        const body = await error.context.json().catch(() => null);
-        if (body?.error === 'text_too_long') code = 'too_long';
-        else if (['daily_limit', 'rate_limited', 'unauthorized', 'not_configured'].includes(body?.error)) {
-          code = body.error;
+    let response: Response;
+    try {
+      response = await fetch(`${import.meta.env.VITE_SUPABASE_URL}/functions/v1/tutor`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${session.access_token}`,
+          apikey: import.meta.env.VITE_SUPABASE_ANON_KEY,
+          'Content-Type': 'application/json',
+          Accept: 'text/event-stream',
+        },
+        body: JSON.stringify({ text, stream: true }),
+      });
+    } catch (error) {
+      console.error('Error sending the chat message:', error);
+      throw new ChatError('failed');
+    }
+
+    // Errors found before the model is called come as a regular JSON error.
+    if (!response.ok || !response.body) {
+      const body = await response.json().catch(() => null);
+      throw new ChatError(errorCode(body?.error));
+    }
+
+    let raw = '';
+    let buffer = '';
+    const decoder = new TextDecoder();
+    const reader = response.body.getReader();
+    try {
+      for (;;) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true }).replace(/\r\n/g, '\n');
+        let end: number;
+        while ((end = buffer.indexOf('\n\n')) !== -1) {
+          const block = buffer.slice(0, end);
+          buffer = buffer.slice(end + 2);
+          const event = /^event: (.*)$/m.exec(block)?.[1];
+          const data = /^data: (.*)$/m.exec(block)?.[1];
+          if (!event || data === undefined) continue;
+          const payload = JSON.parse(data);
+          if (event === 'delta') {
+            raw += payload.text ?? '';
+            onProgress?.(parsePartialReply(raw));
+          } else if (event === 'reset') {
+            raw = '';
+            onProgress?.(null);
+          } else if (event === 'error') {
+            throw new ChatError(errorCode(payload.error));
+          } else if (event === 'done') {
+            const rows = payload.messages as ChatMessageRow[] | undefined;
+            if (!rows?.length) throw new ChatError('failed');
+            return rows.map(mapRow).sort(byId);
+          }
         }
       }
-      throw new ChatError(code);
+    } catch (error) {
+      if (error instanceof ChatError) throw error;
+      console.error('Error reading the tutor reply:', error);
+      throw new ChatError('failed');
+    } finally {
+      reader.cancel().catch(() => {});
     }
-    if (!data?.messages?.length) throw new ChatError('failed');
-    return data.messages.map(mapRow).sort(byId);
+    throw new ChatError('failed'); // the stream ended without the saved messages
   },
 
   // Deletes the whole conversation (its messages go with it).
