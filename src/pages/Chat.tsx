@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Loader2, MoreVertical, Trash2 } from 'lucide-react';
+import { BrainCircuit, Loader2, MoreVertical, Trash2 } from 'lucide-react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
@@ -60,6 +60,7 @@ export default function Chat() {
   const [loadingOlder, setLoadingOlder] = useState(false);
   const [suggestions, setSuggestions] = useState<Character[]>([]);
   const [confirmClear, setConfirmClear] = useState(false);
+  const [confirmReset, setConfirmReset] = useState(false);
   const sending = outgoing.some((message) => message.status === 'sending');
   const oldestIdRef = useRef<number | undefined>(undefined);
   oldestIdRef.current = messages[0]?.id;
@@ -145,6 +146,15 @@ export default function Chat() {
     }
   };
 
+  const resetLearnerProfile = async () => {
+    try {
+      await chat.resetLearnerProfile();
+      toast.success('The tutor forgot what it knew about you.');
+    } catch (error) {
+      toast.error(chatErrorMessage(error));
+    }
+  };
+
   const intro = (
     <div className="flex flex-col gap-3">
       <div className="flex items-end gap-2">
@@ -199,6 +209,10 @@ export default function Chat() {
                 <Trash2 className="mr-2 h-4 w-4" />
                 Clear conversation
               </DropdownMenuItem>
+              <DropdownMenuItem className="min-h-[44px]" onSelect={() => setConfirmReset(true)}>
+                <BrainCircuit className="mr-2 h-4 w-4" />
+                Reset what the tutor knows about me
+              </DropdownMenuItem>
             </DropdownMenuContent>
           </DropdownMenu>
         </div>
@@ -235,13 +249,32 @@ export default function Chat() {
           <AlertDialogHeader>
             <AlertDialogTitle>Clear the conversation?</AlertDialogTitle>
             <AlertDialogDescription>
-              All messages with the tutor will be deleted. This can't be undone.
+              All messages with the tutor and the summary of the conversation will be deleted. What the tutor
+              learned about you (interests, goals, mistakes to work on) is kept. This can't be undone.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel className="min-h-[44px]">Cancel</AlertDialogCancel>
             <AlertDialogAction className="min-h-[44px] bg-red-600 hover:bg-red-700" onClick={clearConversation}>
               Clear
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
+      <AlertDialog open={confirmReset} onOpenChange={setConfirmReset}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Reset what the tutor knows about you?</AlertDialogTitle>
+            <AlertDialogDescription>
+              The tutor will forget your interests, goals, strengths and the mistakes it was helping you with. Your
+              messages stay. It starts learning again as you chat.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel className="min-h-[44px]">Cancel</AlertDialogCancel>
+            <AlertDialogAction className="min-h-[44px] bg-red-600 hover:bg-red-700" onClick={resetLearnerProfile}>
+              Reset
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
